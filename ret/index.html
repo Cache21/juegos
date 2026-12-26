@@ -1,0 +1,1434 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>RET</title>
+<meta name="description" content="Operá a mano la pila de un 8086 y que el programa vuelva a casa">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<meta property="og:title" content="RET">
+<meta property="og:description" content="Operá a mano la pila de un 8086 y que el programa vuelva a casa">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--background); color: var(--foreground); font-family: ui-monospace, "JetBrainsMono Nerd Font", monospace; }
+  #art { position: fixed; left: 0; top: 0; image-rendering: pixelated; }
+  #hud { position: fixed; inset: 16px 20px auto 20px; display: flex; justify-content: space-between; font-size: 20px; pointer-events: none; }
+  .screen { position: fixed; inset: 0; display: none; place-items: center; text-align: center; pointer-events: none; background: color-mix(in srgb, var(--background) 45%, transparent); }
+  .screen.show { display: grid; }
+  .screen > div { padding: 28px 44px; border-radius: 0; background: color-mix(in srgb, var(--background) 88%, transparent); border: 1px solid color-mix(in srgb, var(--foreground) 14%, transparent); }
+  .screen button, .screen [data-click] { pointer-events: auto; }
+  .screen h1 { margin: 0 0 16px; font-size: 64px; letter-spacing: 4px; color: var(--accent); }
+  .screen p { margin: 8px 0; font-size: 18px; }
+  .key { color: var(--accent); }
+  .dim { color: color-mix(in srgb, var(--foreground) 55%, var(--background)); }
+  #help table { margin: 12px auto; border-spacing: 20px 6px; font-size: 18px; text-align: left; }
+  #hud { z-index: 1; }
+  #hud > span { padding: 4px 10px; background: var(--background); border: 3px solid var(--ink); }
+  .panel, #tip, .screen > div { background: var(--background) !important; border: 4px solid var(--ink) !important; box-shadow: inset 0 0 0 3px color-mix(in srgb, var(--foreground) 45%, var(--background)), 0 6px 0 0 color-mix(in srgb, #000 35%, transparent); }
+  .reg { border-width: 3px !important; }
+  .panel { position: fixed; top: 64px; width: 25vw; box-sizing: border-box; font-size: clamp(12px, 1.25vw, 20px); padding: 14px; border-radius: 0; background: color-mix(in srgb, var(--background) 82%, transparent); border: 1px solid color-mix(in srgb, var(--foreground) 16%, transparent); }
+  body[data-state=title] :is(.panel, #tip, #hud, #energy, #pad, #goal, #regs) { visibility: hidden; }
+  body:is([data-state=over], [data-state=won]) #tip { visibility: hidden; }
+  #program { left: 20px; }
+  #machine { right: 20px; }
+  #program { --size: min(clamp(12px, 1.25vw, 20px), calc((100vh - 200px) / var(--lines) / 1.8)); font-size: var(--size); }
+  #calls { margin: 0 0 .5em; padding: .3em .5em; color: var(--orange); border-bottom: 2px dashed color-mix(in srgb, var(--foreground) 25%, transparent); }
+  .line.guess { outline: 3px solid var(--yellow); outline-offset: -2px; } .line.cleared b { text-decoration: line-through; opacity: .5; }
+  #energy { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); width: min(420px, 40vw); height: 14px; z-index: 1; background: var(--background); border: 4px solid var(--ink); }
+  #energy i { display: block; height: 100%; background: var(--green); } #energy i.low { background: var(--red); }
+  #energy[hidden] { display: none; }
+  .panel h2 { margin: 0 0 10px; font-size: .8em; letter-spacing: 2px; font-weight: normal; }
+  .line { display: flex; gap: 1em; padding: .22em .5em; border-left: 4px solid transparent; white-space: pre; }
+  .line.label { color: var(--yellow); padding-top: .6em; }
+  .line.now { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 24%, transparent); font-weight: bold; }
+  .line.gap b { color: var(--yellow); }
+  .line b { font-weight: inherit; }
+  .reg { display: flex; justify-content: space-between; align-items: center; padding: .38em .7em; margin: .3em 0; border-radius: 0; border: 2px solid color-mix(in srgb, var(--foreground) 14%, transparent); }
+  .reg.sel { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 24%, transparent); }
+  .reg.pop { animation: pop .35s; }
+  @keyframes pop { 40% { transform: scale(1.09); background: var(--accent); color: var(--background); } }
+  .reg.SP { border-style: dashed; } .reg.SP b { color: var(--accent); } .reg.IP b { color: var(--orange); } .reg.BP b { color: var(--magenta); }
+  #goal { margin-top: 1em; line-height: 1.6; }
+  #tip { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); width: min(1000px, 92vw); box-sizing: border-box; padding: 12px 20px; text-align: center; font-size: clamp(13px, 1.3vw, 20px); line-height: 1.5; border-radius: 0; background: color-mix(in srgb, var(--background) 88%, transparent); border: 1px solid color-mix(in srgb, var(--foreground) 16%, transparent); }
+  #tip.bad { color: var(--red); }
+  .star { width: 1em; height: 1em; fill: color-mix(in srgb, var(--foreground) 22%, var(--background)); vertical-align: -.1em; } .star.on { fill: var(--yellow); }
+  #over > div { max-width: min(860px, 92vw); overflow: auto; box-sizing: border-box; background: color-mix(in srgb, var(--background) 95%, transparent); }
+  #over h1 { font-size: clamp(28px, 4vw, 48px); letter-spacing: 2px; }
+  #over-best { font-size: 28px; }
+  #autopsy table { margin: 14px auto; border-spacing: 18px 3px; font-size: 17px; }
+  #autopsy .bad { color: var(--red); font-weight: bold; } #autopsy .good { color: var(--green); font-weight: bold; }
+  /* Desktop: #ui is transparent to layout and every panel is fixed. Touch: #ui is a grid, #stage marks where the shaft goes. */
+  #ui { display: contents; } #stage, #pad, #menu, .tap, .spnow { display: none; }
+  .option { font: inherit; color: inherit; background: none; padding: 8px 16px; margin: 3px; cursor: pointer; border: 3px solid color-mix(in srgb, var(--foreground) 25%, transparent); }
+  a.option { display: inline-block; color: inherit; text-decoration: none; } #more[hidden] { display: none; } .option:hover { border-color: var(--accent); }
+  .reg { cursor: pointer; } .reg.SP { cursor: default; }
+  .touch { touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
+  .touch .kbd { display: none !important; } .touch p.tap { display: block; } .touch table.tap { display: table; } .touch span.tap { display: inline; }
+  .touch #ui { position: fixed; inset: 0; box-sizing: border-box; display: grid; gap: 6px; font-size: 13px;
+    padding: max(6px, env(safe-area-inset-top)) max(6px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
+    grid: "hud hud" 32px "program goal" minmax(96px, 19vh) "stage stage" minmax(0, 1fr) "tip tip" 76px "regs regs" 44px "pad pad" 96px / minmax(0, 57fr) minmax(0, 43fr); }
+  .touch #ui { pointer-events: none; } .touch #ui > :not(#stage), .touch #regs, .touch #goal { pointer-events: auto; }
+  .touch #ui > *, .touch #regs, .touch #goal { position: static; transform: none; width: auto; min-width: 0; min-height: 0; margin: 0; box-sizing: border-box; }
+  .touch #hud { grid-area: hud; align-items: center; font-size: 15px; pointer-events: auto; } .touch #hud > span:not(#level-name) { display: none; }
+  .touch #level-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .touch #menu { display: block; width: 46px; height: 32px; font: bold 15px ui-monospace, monospace; color: var(--accent); background: var(--background); border: 3px solid var(--ink); }
+  .touch #ui > #program { position: relative; } .touch #program { grid-area: program; font-size: 13px; overflow-y: auto; padding: 8px; position: relative; inset: auto; -webkit-overflow-scrolling: touch; }
+  .touch .panel h2 { display: none; } .touch .line { padding: .18em .3em; gap: .6em; }
+  .touch #machine { display: contents; }
+  .touch #goal { grid-area: goal; font-size: 12px; line-height: 1.45; padding: 8px; overflow: auto; background: var(--background); border: 4px solid var(--ink); box-shadow: inset 0 0 0 3px color-mix(in srgb, var(--foreground) 45%, var(--background)); }
+  .touch .spnow { display: block; color: var(--accent); } .touch #goal .option { padding: 4px 10px; margin: 2px 0; }
+  .touch #stage { grid-area: stage; display: block; pointer-events: none; }
+  .touch #energy { grid-area: stage; align-self: end; justify-self: center; width: 60%; height: 18px; }
+  .touch #energy[hidden] { display: none; }
+  .touch #tip { grid-area: tip; font-size: 12px; line-height: 1.35; padding: 7px 10px; overflow: auto; }
+  .touch #regs { grid-area: regs; display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; }
+  .touch .reg { flex-direction: column; justify-content: center; margin: 0; padding: 0; line-height: 1.25; background: var(--background); } .touch .reg.SP { display: none; }
+  .touch .reg.sel { background: color-mix(in srgb, var(--accent) 32%, var(--background)); }
+  .touch #pad { grid-area: pad; display: grid; grid-template: 1fr 1fr / repeat(4, minmax(0, 1fr)) minmax(0, 1.15fr); gap: 5px; }
+  .touch #pad, .touch #regs { background: var(--ink); box-shadow: 0 0 0 5px var(--ink); }
+  .touch .option::first-letter { text-transform: uppercase; }
+  #pad button { font: inherit; font-weight: bold; font-size: .92em; letter-spacing: -.04em; padding: 0; color: var(--foreground); background: var(--background); border: 3px solid var(--ink); box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--foreground) 40%, var(--background)); }
+  #pad button:active { background: var(--accent); color: var(--background); } #pad button:disabled { opacity: .4; }
+  #pad .ok { grid-column: 5; grid-row: 1 / 3; color: var(--background); background: var(--accent); font-size: 15px; } #pad .wide { grid-column: span 2; } #pad .all { grid-column: 1 / -1; grid-row: 1 / 3; }
+  .touch .screen > div { padding: 16px 14px !important; max-width: 96vw; box-sizing: border-box; pointer-events: auto; }
+  .touch .screen p { font-size: 14px; } .touch .screen h1 { font-size: 30px; } .touch #help table, .touch #autopsy table { font-size: 13px; border-spacing: 10px 4px; }
+  @media (orientation: landscape) {
+    .touch #ui { grid: "hud hud hud" 30px "program stage goal" minmax(0, 1fr) "program stage regs" 42px "tip stage pad" 92px / minmax(0, 31fr) minmax(0, 36fr) minmax(0, 33fr); }
+    .touch #menu { height: 30px; } .touch #pad { font-size: clamp(8px, 1.35vw, 11px); } .touch #pad .ok { font-size: 1.15em; } .touch #tip { font-size: 11px; padding: 5px 8px; }
+  }
+  #clip { width: min(480px, 84vw, calc((100dvh - 290px) * 1.6)); min-width: 160px; image-rendering: pixelated; border: 4px solid var(--ink); }
+  #help h1 { font-size: clamp(20px, 3vw, 32px); letter-spacing: 1px; } #clip-text { max-width: 560px; min-height: 4.4em; margin: 10px auto !important; line-height: 1.45; }
+  #clip-dots i { display: inline-block; width: 10px; height: 10px; margin: 0 4px; background: color-mix(in srgb, var(--foreground) 25%, transparent); } #clip-dots i.on { background: var(--accent); }
+  #clip[hidden], #clip-text[hidden], #all-controls[hidden] { display: none; }
+  .next { animation: next .9s infinite; } @keyframes next { 50% { box-shadow: 0 0 0 4px var(--yellow); border-color: var(--yellow); } }
+  #tip .now-key { display: inline-block; padding: 0 .5em; margin-right: .5em; color: var(--background); background: var(--yellow); font-weight: bold; }
+  /* Every screen fits the visible window (a phone's browser bar included) and scrolls inside when it does not. */
+  .screen { grid-template: minmax(0, 1fr) / minmax(0, 1fr); } .screen > div { max-height: 100%; overflow: auto; box-sizing: border-box; }
+  /* The level menu: header and footer stay, the cards scroll. */
+  #title > div { display: flex; flex-direction: column; width: min(1160px, 97vw); max-height: 97%; padding: 20px 24px 16px; overflow: hidden; pointer-events: auto; text-align: left; }
+  #title header { display: flex; align-items: center; gap: 22px; flex: none; } #title header p { flex: 1; margin: 0; font-size: 16px; line-height: 1.4; } #title header .option { flex: none; }
+  #logo { width: 186px; flex: none; image-rendering: pixelated; }
+  #title footer { flex: none; display: flex; justify-content: space-between; gap: 20px; padding-top: 10px; font-size: 16px; }
+  #levels { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 16px; padding: 3px 3px 16px;
+    -webkit-mask-image: linear-gradient(#000 calc(100% - 16px), transparent); mask-image: linear-gradient(#000 calc(100% - 16px), transparent); }
+  .world { --tone: var(--accent); min-width: 0; padding: 10px 12px 12px; border: 3px solid color-mix(in srgb, var(--foreground) 18%, var(--background)); background: color-mix(in srgb, var(--foreground) 5%, var(--background)); }
+  .world.here { border-color: var(--tone); } .world.bug { --tone: var(--red); } .world.turbo { --tone: var(--green); }
+  .world h2 { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 17px; }
+  .world h2 i { flex: none; min-width: 1.1em; padding: 1px 6px; text-align: center; font-style: normal; color: var(--background); background: var(--tone); }
+  .world h2 small { margin-left: auto; flex: none; font-size: 13px; font-weight: normal; } .world.full h2 small { color: var(--yellow); }
+  .world p { margin: 5px 0 9px; font-size: 13px; }
+  .world > div { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+  .world button { font: bold 17px ui-monospace, "JetBrainsMono Nerd Font", monospace; line-height: 1.2; min-height: 46px; padding: 2px 0; color: inherit; background: var(--background); border: 3px solid color-mix(in srgb, var(--foreground) 25%, var(--background)); cursor: pointer; }
+  .world button span { display: block; font-size: 11px; } .world button:hover { border-color: var(--tone); }
+  .world button.sel { border-color: var(--tone); background: color-mix(in srgb, var(--tone) 28%, var(--background)); }
+  .world.turbo button { grid-column: 1 / -1; }
+  @media (max-width: 900px) { #levels { grid-template-columns: repeat(2, minmax(0, 1fr)); } #title header p { font-size: 13px; } }
+  @media (max-width: 620px) { #levels { grid-template-columns: minmax(0, 1fr); } #title header { flex-wrap: wrap; gap: 8px 14px; justify-content: space-between; } #title header p { order: 3; flex: 1 0 100%; } #logo { width: 93px; }
+    #title header { gap: 8px 6px; } #title header .option { padding: 10px 8px; margin: 0; font-size: 12px; } #title header [data-key] { margin-left: auto; } }
+  .touch #title > div { width: 100%; max-width: none; height: 100%; max-height: none; padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(4px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)) !important; }
+  .touch #levels { flex: 1 1 auto; align-content: start; -webkit-overflow-scrolling: touch; } .touch .world p { font-size: 13px; }
+  @media (max-height: 480px) { #title header p { display: none; } #title header { justify-content: space-between; } #logo { width: 93px; } #levels { margin-top: 8px; } }
+</style>
+</head>
+<body>
+<canvas id="art"></canvas>
+<div id="ui">
+<div id="hud"><span id="level-name"></span><button id="menu" data-key="Escape" aria-label="Pausa">II</button><span class="dim">ESTRELLAS <span id="score">0</span><span id="best" hidden></span></span></div>
+<div id="program" class="panel"></div>
+<div id="machine" class="panel"><div id="regs"></div><div id="goal"></div></div>
+<div id="stage"></div>
+<div id="pad"></div>
+<div id="energy" hidden><i></i></div>
+<div id="tip" aria-live="polite"></div>
+</div>
+
+<div id="title" class="screen show"><div>
+  <header>
+    <canvas id="logo" width="31" height="10" role="img" aria-label="RET"></canvas>
+    <p>Hacé a mano lo que cada instrucción le hace a la pila. Si te equivocás, explota después.</p>
+    <button class="option" data-key="?"><span class="key kbd">?</span> Cómo se juega</button>
+    <a class="option" id="more" href="../">Más juegos</a>
+  </header>
+  <div id="levels"></div>
+  <footer class="kbd"><span id="chosen"></span><span class="dim"><span class="key">← → ↑ ↓</span> elegir · <span class="key">Espacio</span> empezar</span></footer>
+</div></div>
+
+<div id="paused" class="screen"><div>
+  <h1>PAUSA</h1>
+  <p><button class="option" data-key="Escape"><span class="key kbd">Esc</span> Seguir</button></p>
+  <p><button class="option" data-key="l"><span class="key kbd">L</span> Niveles</button></p>
+  <p><button class="option" data-key="?"><span class="key kbd">?</span> Cómo se juega</button></p>
+  <p class="leave"><button class="option" data-key="q"><span class="key kbd">Q</span> Volver a Game Vibes</button></p>
+</div></div>
+
+<div id="over" class="screen"><div>
+  <h1 id="over-title"></h1>
+  <p id="over-detail"></p>
+  <div id="autopsy"></div>
+  <p id="over-best" class="key"></p>
+  <p id="over-keys"></p>
+</div></div>
+
+<div id="help" class="screen"><div>
+  <h1 id="clip-title"></h1>
+  <canvas id="clip" width="160" height="100" aria-hidden="true"></canvas>
+  <p id="clip-text"></p>
+  <div id="all-controls" hidden>
+<table class="kbd">
+    <tr><td class="key">← →</td><td>Elegir registro (también A D)</td></tr>
+    <tr><td class="key">↓</td><td>Apilar el registro elegido</td></tr>
+    <tr><td class="key">↑</td><td>Desapilar hacia el registro elegido</td></tr>
+    <tr><td class="key">Shift + ↑ ↓</td><td>Mover SP sin copiar datos</td></tr>
+    <tr><td class="key">Espacio</td><td>Con BP: clavar la bandera en SP. Con otro: leer una celda</td></tr>
+    <tr><td class="key">E</td><td>Escribir el registro elegido en una celda</td></tr>
+    <tr><td class="key">Enter</td><td>Terminé esta instrucción</td></tr>
+    <tr><td class="key">Retroceso</td><td>Deshacer lo hecho en esta instrucción</td></tr>
+    <tr><td class="key">H</td><td>Pista: primero una pregunta; otra vez, la respuesta (−1 estrella)</td></tr>
+    <tr><td class="key">X</td><td>En recursión: cortar un programa que no termina nunca</td></tr>
+    <tr><td class="key">Esc / P · M</td><td>Pausa · sonido</td></tr>
+  </table>
+  <table class="tap">
+    <tr><td class="key">AX BX CX BP IP</td><td>Tocá el registro que vas a usar</td></tr>
+    <tr><td class="key">Apilar / Sacar</td><td>Guardarlo en la pila, o traer lo de arriba</td></tr>
+    <tr><td class="key">SP ↓ / SP ↑</td><td>Mover SP sin copiar datos</td></tr>
+    <tr><td class="key">Clavar</td><td>Con BP: poner la bandera donde está SP</td></tr>
+    <tr><td class="key">Leer / Escribir</td><td>Después tocá la celda</td></tr>
+    <tr><td class="key">Listo</td><td>Terminé esta instrucción</td></tr>
+    <tr><td class="key">Pista</td><td>Primero una pregunta; otra vez, la respuesta (−1 estrella)</td></tr>
+  </table>
+  </div>
+  <p id="clip-dots"></p>
+  <p id="clip-keys"></p>
+</div></div>
+
+<script type="module">
+
+// =============================================================================
+// SETTINGS — change these.
+// NAME namespaces saved data. PALETTE is the desktop's theme, which Game Vibes hands the game
+// as it opens; the colours written here only stand in without one, so leave them and take
+// every colour in the game from PALETTE.
+// =============================================================================
+const NAME = 'ret';
+const PALETTE = themed({
+  mode: 'dark',
+  background: '#1a1b26', foreground: '#a9b1d6', accent: '#7aa2f7', muted: '#414868',
+  red: '#f7768e', green: '#9ece6a', yellow: '#e0af68', blue: '#7aa2f7', magenta: '#ad8ee6', cyan: '#449dab', orange: '#eb927b',
+});
+const BEST_IS = 'higher';                 // 'lower' for times and move counts: then only a won round can set it
+const formatScore = value => `${value} / ${LEVELS.filter(l => !l.turbo).length * 3}`;
+const KEY_REPEAT = false;                 // true: a held move key repeats, for cursors on boards and cards
+
+// =============================================================================
+// THE FRAME, PART ONE: what the game builds on: canvas, ctx, saved, FIXED_SEED, random, wasPressed,
+// wasClicked, sound, noise, score, best, state, shake, $. Names starting with _ are the frame's alone.
+// =============================================================================
+
+// omarchy-games-vibes-launch opens the game as index.html#palette=<the current theme as JSON>, and
+// `omarchy agent look page --theme` does the same for another theme. #seed=1 replays the same round.
+function launchParam(name) {
+  return new URLSearchParams(location.hash.slice(1)).get(name);
+}
+
+function themed(fallback) {
+  let current = {};
+  try { current = JSON.parse(launchParam('palette') ?? '{}'); } catch {}
+  const palette = { ...fallback };
+  for (const key of Object.keys(fallback)) {
+    const value = current[key];
+    if (key === 'mode' ? value === 'light' || value === 'dark' : /^#[0-9a-f]{6}$/i.test(value ?? '')) palette[key] = value;
+  }
+  return palette;
+}
+
+for (const [key, value] of Object.entries(PALETTE)) document.documentElement.style.setProperty(`--${key}`, value);
+
+const $ = id => document.getElementById(id);
+
+// Saved data. Storage can fail or hold junk; the game must still run.
+const saved = {
+  get(key, fallback) { try { const v = JSON.parse(localStorage.getItem(`omarchy-game:${NAME}:${key}`)); return v ?? fallback; } catch { return fallback; } },
+  set(key, value) { try { localStorage.setItem(`omarchy-game:${NAME}:${key}`, JSON.stringify(value)); } catch {} },
+  remove(key) { try { localStorage.removeItem(`omarchy-game:${NAME}:${key}`); } catch {} },
+};
+
+// Seeded randomness, so #seed=1 plays the same round on every run.
+const FIXED_SEED = launchParam('seed') !== null;
+let _seed = Number(launchParam('seed') ?? Date.now()) >>> 0;
+function random() {
+  _seed = (_seed + 0x6d2b79f5) >>> 0;
+  let t = Math.imul(_seed ^ (_seed >>> 15), _seed | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
+// RET is 2D: one small canvas scaled up in whole pixels, with no three.js behind it.
+const canvas = $('art'), ctx = canvas.getContext('2d');
+addEventListener('resize', () => resized());
+
+// Keys. isHeld() is what is down now. wasPressed() is what went down since it was last asked: once per
+// frame for the screens, and once per simulation step inside update(), so a press is never lost or doubled.
+const ACTIONS = {
+  left: ['ArrowLeft', 'a'], right: ['ArrowRight', 'd'], up: ['ArrowUp', 'w'], down: ['ArrowDown', 's'],
+  action: ['Space', 'Enter'], use: ['Space'], done: ['Enter'], undo: ['Backspace'], hint: ['h'], store: ['e'], cut: ['x'], pause: ['Escape', 'p'], leave: ['q'], mute: ['m'], help: ['/', '?'],
+};
+const keyBinding = event => {
+  const key = event.key.toLowerCase();
+  return /^[a-z/?]$/.test(key) ? key : event.code;
+};
+const _held = new Map(), _pressed = new Set(), _stepPressed = new Set();
+let _inStep = false;
+const isHeld = action => [..._held.values()].some(key => ACTIONS[action].includes(key));
+const wasPressed = action => ACTIONS[action].some(key => (_inStep ? _stepPressed : _pressed).has(key));
+addEventListener('keydown', event => {
+  const key = (event.repeat && _held.get(event.code)) || keyBinding(event);
+  if (Object.values(ACTIONS).flat().includes(key)) event.preventDefault();
+  const moving = ['left', 'right', 'up', 'down'].some(action => ACTIONS[action].includes(key));
+  if (!event.repeat || (KEY_REPEAT && moving)) { _pressed.add(key); _stepPressed.add(key); }
+  _held.set(event.code, key);
+  _unlockSound();
+});
+addEventListener('keyup', event => _held.delete(event.code));
+addEventListener('blur', () => _held.clear());
+
+// Touch: #touch in the address forces it, to try the phone layout on a computer.
+let touch = launchParam('touch') !== null || matchMedia('(pointer: coarse)').matches;
+document.documentElement.classList.toggle('touch', touch);
+addEventListener('touchstart', () => { if (!touch) { touch = true; document.documentElement.classList.add('touch'); resized(); showPanels(); } }, { passive: true });
+// A button is a key: it goes in through the same door, so the rules only know about keys.
+function tap(button) {
+  _unlockSound();
+  shifted = 'shift' in button.dataset;
+  _pressed.add(button.dataset.key); _stepPressed.add(button.dataset.key);
+}
+document.addEventListener('click', event => {
+  _unlockSound();                                    // iOS only allows sound from a finished tap
+  const button = event.target.closest('[data-key]');
+  if (button && !button.closest('#pad')) tap(button);
+});
+
+// Elsewhere the mouse only starts rounds and picks levels.
+const _clicks = new Set(), _stepClicks = new Set();
+const wasClicked = (button = 0) => (_inStep ? _stepClicks : _clicks).has(button);
+canvas.addEventListener('pointerdown', event => { if (touch || state === 'playing') return touchCell(event); _clicks.add(event.button); _stepClicks.add(event.button); _unlockSound(); });
+canvas.addEventListener('contextmenu', event => event.preventDefault());
+document.addEventListener('mousedown', event => { if (event.target.closest('button')) event.preventDefault(); });  // a clicked button must not keep focus for Space
+
+// Sound, synthesized so the game stays one file. Browsers allow it only after a key press or click.
+let _audio = null, _muted = saved.get('muted', false);
+function _unlockSound() {
+  try { _audio ??= new AudioContext(); _audio.resume(); } catch {}
+}
+function sound(freq = 440, seconds = 0.1, type = 'square', slideTo = freq, volume = 0.15) {
+  if (_muted || _audio?.state !== 'running') return;
+  const t = _audio.currentTime, osc = _audio.createOscillator(), gain = _audio.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, t);
+  osc.frequency.exponentialRampToValueAtTime(Math.max(1, slideTo), t + seconds);
+  gain.gain.setValueAtTime(volume, t);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + seconds);
+  osc.connect(gain).connect(_audio.destination);
+  osc.start(t);
+  osc.stop(t + seconds);
+}
+// Noise for knocks, thuds, explosions and mechanical clicks: lower `tone` sounds duller.
+function noise(seconds = 0.15, volume = 0.2, tone = 2000) {
+  if (_muted || _audio?.state !== 'running') return;
+  const t = _audio.currentTime, buffer = _audio.createBuffer(1, Math.ceil(_audio.sampleRate * seconds), _audio.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  const source = _audio.createBufferSource(), filter = _audio.createBiquadFilter(), gain = _audio.createGain();
+  source.buffer = buffer;
+  filter.type = 'lowpass';
+  filter.frequency.value = tone;
+  gain.gain.setValueAtTime(volume, t);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + seconds);
+  source.connect(filter).connect(gain).connect(_audio.destination);
+  source.start(t);
+}
+
+let state = 'title', score = 0, best = saved.get('best', null), shake = 0;
+let _helpFrom = 'title';
+
+// =============================================================================
+// THE GAME
+// Everything between CORE and END CORE is pure: check.js runs it in Node.
+// =============================================================================
+// --- CORE ---
+const TOP = 0xFFFE, REGS = ['AX', 'BX', 'CX', 'BP', 'IP'];
+const hex = n => (n & 0xFFFF).toString(16).toUpperCase().padStart(4, '0');
+const cellAddr = i => TOP - 2 - 2 * i;
+const cellIndex = addr => (TOP - 2 - addr) / 2;
+const depth = m => (TOP - m.SP) / 2;           // words on the stack
+
+// A line starting with ? is shown as ???, and one starting with ! is the bug. Labels end in a colon.
+// goal: registers at HLT; SP must be back at TOP. cells: how many words the shaft holds (6 if missing).
+const LEVELS = [
+  { w: 1, name: 'Guardar y recuperar', guide: true, goal: { AX: 9, BX: 5 }, src: 'MOV AX,5|PUSH AX|MOV AX,9|POP BX|HLT' },
+  { w: 1, name: 'Mudanza', goal: { AX: 2, BX: 1 }, src: 'MOV AX,1|MOV BX,2|PUSH AX|PUSH BX|POP AX|POP BX|HLT' },
+  { w: 2, name: 'Último en entrar', goal: { AX: 3, BX: 7 }, src: 'MOV AX,3|MOV BX,7|PUSH AX|PUSH BX|MOV AX,0|MOV BX,0|POP BX|POP AX|HLT' },
+  { w: 2, name: 'Tres cajas', goal: { AX: 1, BX: 2, CX: 3 }, src: 'MOV AX,1|MOV BX,2|MOV CX,3|PUSH AX|PUSH BX|PUSH CX|MOV BX,8|ADD AX,BX|MOV CX,AX|POP CX|POP BX|POP AX|HLT' },
+  { w: 3, name: 'Ida y vuelta', guide: true, goal: { AX: 4 }, src: 'MOV AX,3|CALL suma1|HLT|suma1:|ADD AX,1|RET' },
+  { w: 3, name: 'Dos veces', goal: { AX: 8 }, src: 'MOV AX,2|CALL doble|CALL doble|HLT|doble:|ADD AX,AX|RET' },
+  { w: 3, name: 'Dejar como estaba', goal: { AX: 5, BX: 7 }, src: 'MOV AX,1|MOV BX,7|CALL mas4|HLT|mas4:|PUSH BX|MOV BX,4|ADD AX,BX|?POP BX|RET' },
+  { w: 4, name: 'Muñecas rusas', goal: { AX: 7 }, src: 'MOV AX,2|CALL afuera|HLT|afuera:|ADD AX,1|CALL adentro|ADD AX,1|RET|adentro:|ADD AX,AX|RET' },
+  { w: 4, name: 'Falta una', goal: { AX: 6, BX: 2 }, src: 'MOV AX,2|CALL triple|HLT|triple:|PUSH AX|CALL doble|?POP BX|ADD AX,BX|RET|doble:|ADD AX,AX|RET' },
+  { w: 4, name: 'Faltan dos', goal: { AX: 10, BX: 3 }, src: 'MOV AX,3|CALL afuera|HLT|afuera:|PUSH AX|CALL adentro|?POP BX|ADD AX,BX|RET|adentro:|ADD AX,4|?RET' },
+  { w: 5, name: 'La bandera', guide: true, goal: { AX: 10, BP: 0 }, src: 'MOV AX,5|PUSH AX|MOV AX,0|CALL doble|HLT|doble:|PUSH BP|MOV BP,SP|MOV AX,[BP+4]|ADD AX,AX|POP BP|RET 2' },
+  { w: 5, name: 'Dos parámetros', goal: { AX: 5, BP: 0 }, src: 'MOV AX,9|PUSH AX|MOV AX,4|PUSH AX|CALL resta|HLT|resta:|PUSH BP|MOV BP,SP|MOV AX,[BP+6]|MOV BX,[BP+4]|SUB AX,BX|POP BP|RET 4' },
+  { w: 5, name: 'Sin red', noOffsets: true, goal: { AX: 18, BP: 0 }, src: 'MOV AX,6|PUSH AX|CALL triple|?ADD SP,2|HLT|triple:|PUSH BP|?MOV BP,SP|MOV BX,[BP+4]|ADD AX,BX|ADD AX,BX|?POP BP|RET' },
+  { w: 6, name: 'Caso base', guide: true, cells: 8, goal: { AX: 3 }, src: 'MOV AX,2|CALL suma|HLT|suma:|CMP AX,0|JE fin|PUSH AX|SUB AX,1|CALL suma|POP BX|ADD AX,BX|fin:|RET' },
+  { w: 6, name: 'Más hondo', cells: 10, goal: { AX: 6 }, src: 'MOV AX,3|CALL suma|HLT|suma:|CMP AX,0|JE fin|PUSH AX|SUB AX,1|CALL suma|?POP BX|ADD AX,BX|fin:|RET' },
+  { w: 6, name: '¿Termina?', cells: 12, goal: { AX: 4 }, why: 'AX pasa de 3 a 1 y de 1 a FFFF: se saltea el 0, así que JE nunca salta. Hay caso base, pero no se llega.', src: 'MOV AX,3|CALL suma|HLT|suma:|CMP AX,0|JE fin|PUSH AX|SUB AX,2|CALL suma|POP BX|ADD AX,BX|fin:|RET' },
+  { w: 6, name: 'Marco sobre marco', cells: 12, goal: { AX: 3, BP: 0 }, src: 'MOV AX,2|PUSH AX|CALL suma|ADD SP,2|HLT|suma:|PUSH BP|MOV BP,SP|MOV AX,[BP+4]|CMP AX,0|JE fin|SUB AX,1|PUSH AX|CALL suma|ADD SP,2|MOV BX,[BP+4]|ADD AX,BX|fin:|POP BP|RET' },
+  { w: 7, name: 'Un lugar propio', guide: true, goal: { AX: 17, BX: 4, BP: 0 }, src: 'MOV AX,4|MOV BX,9|CALL f|HLT|f:|PUSH BP|MOV BP,SP|SUB SP,2|MOV [BP-2],AX|ADD AX,BX|MOV BX,[BP-2]|ADD AX,BX|MOV SP,BP|POP BP|RET' },
+  { w: 7, name: 'Dos variables', goal: { AX: 8, BX: 3, BP: 0 }, src: 'MOV AX,3|MOV BX,8|CALL cambio|HLT|cambio:|PUSH BP|MOV BP,SP|SUB SP,4|MOV [BP-2],AX|MOV [BP-4],BX|MOV AX,[BP-4]|MOV BX,[BP-2]|MOV SP,BP|POP BP|RET' },
+  { w: 7, name: 'Marco completo', goal: { AX: 25, BP: 0 }, src: 'MOV AX,5|PUSH AX|MOV AX,0|CALL f|ADD SP,2|HLT|f:|PUSH BP|MOV BP,SP|?SUB SP,2|MOV AX,[BP+4]|ADD AX,AX|MOV [BP-2],AX|MOV BX,[BP+4]|ADD AX,BX|MOV BX,[BP-2]|ADD AX,BX|?MOV SP,BP|POP BP|RET' },
+  { w: 8, name: 'El 5 perdido', bug: true, fix: 'POP BX', goal: { AX: 9, BX: 5 }, why: 'Apiló BX en vez de recuperar el 5. Quedaron dos valores en la pila y BX nunca recibió el suyo.', src: 'MOV AX,5|PUSH AX|MOV AX,9|!PUSH BX|HLT' },
+  { w: 8, name: 'Mal devuelto', bug: true, fix: 'POP BX', goal: { AX: 5, BX: 7 }, why: 'La pila queda pareja, pero el 7 de BX fue a parar a CX. Hay que desapilar en el mismo registro que se guardó.', src: 'MOV AX,1|MOV BX,7|CALL mas4|HLT|mas4:|PUSH BX|MOV BX,4|ADD AX,BX|!POP CX|RET' },
+  { w: 8, name: 'Vuelta a la nada', bug: true, fix: 'POP BX', goal: { AX: 6, BX: 2 }, why: 'MOV no saca nada de la pila. El 2 quedó tapando la dirección de retorno y RET saltó a 0002.', src: 'MOV AX,2|CALL triple|HLT|triple:|PUSH AX|CALL doble|!MOV BX,AX|ADD AX,BX|RET|doble:|ADD AX,AX|RET' },
+  { w: 8, name: 'Dos bytes de más', bug: true, fix: 'RET 4', goal: { AX: 5, BP: 0 }, why: 'Entraron dos parámetros, que son 4 bytes, y RET 2 descarta solo uno.', src: 'MOV AX,9|PUSH AX|MOV AX,4|PUSH AX|CALL resta|HLT|resta:|PUSH BP|MOV BP,SP|MOV AX,[BP+6]|MOV BX,[BP+4]|SUB AX,BX|POP BP|!RET 2' },
+  { w: 8, name: 'Número raro', bug: true, fix: 'MOV AX,[BP+4]', goal: { AX: 10, BP: 0 }, why: 'En [BP+2] está la dirección de retorno. El parámetro está una celda más arriba, en [BP+4].', src: 'MOV AX,5|PUSH AX|MOV AX,0|CALL doble|HLT|doble:|PUSH BP|MOV BP,SP|!MOV AX,[BP+2]|ADD AX,AX|POP BP|RET 2' },
+  { w: 8, name: 'Suma sin fondo', bug: true, fix: 'SUB AX,1', cells: 12, goal: { AX: 15 }, why: 'Restando de a 2 desde 5 se pasa de 1 a FFFF: nunca vale 0 y el caso base no llega. Para sumar 5+4+3+2+1 hay que restar de a 1.', src: 'MOV AX,5|CALL suma|HLT|suma:|CMP AX,0|JE fin|PUSH AX|!SUB AX,2|CALL suma|POP BX|ADD AX,BX|fin:|RET' },
+  { w: 9, name: 'Contra reloj', turbo: true, goal: {}, src: 'HLT' },
+];
+LEVELS.forEach((level, i) => { level.id = level.turbo ? 'Turbo' : `${level.bug ? 'Bug' : level.w}-${LEVELS.slice(0, i + 1).filter(l => l.w === level.w).length}`; });
+
+// Sizes are the real 8086 encodings, so the return addresses are the ones an assembler would give.
+function parse(text) {
+  const [, op, a, b] = text.match(/^(\w+)(?: ([^,]+))?(?:,(.+))?$/);
+  const isReg = x => REGS.includes(x) || x === 'SP', offset = x => Number(x.slice(3, -1));
+  if (op === 'PUSH' || op === 'POP') return { kind: op, reg: a, size: 1 };
+  if (op === 'CALL') return { kind: 'CALL', target: a, size: 3 };
+  if (op === 'JE' || op === 'JMP') return { kind: 'JUMP', op, target: a, size: 2 };
+  if (op === 'RET') return a ? { kind: 'RET', n: +a, size: 3 } : { kind: 'RET', n: 0, size: 1 };
+  if (op === 'HLT') return { kind: 'HLT', size: 1 };
+  if (a === 'SP') return b === 'BP' ? { kind: 'UNWIND', size: 2 } : { kind: 'FREE', n: op === 'ADD' ? +b : -b, size: 3 };
+  if (op === 'MOV' && a === 'BP' && b === 'SP') return { kind: 'FLAG', size: 2 };
+  if (a.startsWith('[')) return { kind: 'STORE', reg: b, offset: offset(a), size: 3 };
+  if (b.startsWith('[')) return { kind: 'READ', reg: a, offset: offset(b), size: 3 };
+  return { kind: 'ALU', op, reg: a, from: isReg(b) ? b : null, imm: +b, size: isReg(b) ? 2 : 3 };
+}
+function assemble(src) {
+  const lines = [], labels = {};
+  let addr = 0x100;
+  for (const raw of src.split('|')) {
+    if (raw.endsWith(':')) { labels[raw.slice(0, -1)] = addr; lines.push({ label: raw }); continue; }
+    const text = raw.replace(/^[?!]/, '');
+    const ins = { ...parse(text), text, gap: raw[0] === '?', bug: raw[0] === '!', addr };
+    lines.push(ins);
+    addr += ins.size;
+  }
+  for (const ins of lines) if (ins.target) ins.to = labels[ins.target];
+  return { lines, at: new Map(lines.filter(l => !l.label).map(l => [l.addr, l])) };
+}
+const fixed = level => level.src.split('|').map(line => line[0] === '!' ? level.fix : line).join('|');
+
+// Memory is never empty: cells nobody wrote hold leftovers.
+const JUNK = [0x3F2A, 0x80C1, 0x7E10, 0x1B04, 0x9A33, 0x42D8, 0x6B0F, 0xC35E, 0x2D91, 0xE807, 0x57BC, 0xA1F6];
+const newMachine = (cells = 6) => ({ AX: 0, BX: 0, CX: 0, BP: 0, SP: TOP, IP: 0x100, ZF: 0, calls: ['main'], mem: JUNK.slice(0, cells).map(v => ({ v, kind: 'junk' })) });
+const clone = m => ({ ...m, mem: m.mem.map(c => ({ ...c })) });
+const isManual = ins => !['ALU', 'JUMP', 'HLT'].includes(ins.kind);
+
+// What the player can do. Returns null when it worked, or why not.
+function act(m, what, reg, index) {
+  const d = depth(m);
+  if (what === 'push' || what === 'down') {
+    if (d >= m.mem.length) return 'overflow';
+    m.SP -= 2;
+    // Space reserved without writing keeps whatever was there, so its value means nothing yet.
+    m.mem[d] = what === 'down' ? { v: m.mem[d].v, kind: 'junk' } : { v: m[reg], kind: reg === 'IP' ? 'ret' : reg === 'BP' ? 'bp' : 'data' };
+  } else if (what === 'pop' || what === 'up') {
+    if (d <= 0) return 'La pila está vacía: SP ya está en el techo.';
+    if (what === 'pop') m[reg] = m.mem[d - 1].v;
+    m.SP += 2;
+  } else if (what === 'flag') m.BP = m.SP;
+  else if (!m.mem[index]) return 'Esa celda no existe.';
+  else if (what === 'read') m[reg] = m.mem[index].v;
+  else if (what === 'store') m.mem[index] = { v: m[reg], kind: 'data' };
+  return null;
+}
+// The right gestures for an instruction, as arguments for act().
+function solution(m, ins) {
+  const move = bytes => Array.from({ length: Math.abs(bytes) / 2 }, () => [bytes > 0 ? 'up' : 'down']);
+  switch (ins.kind) {
+    case 'PUSH': return [['push', ins.reg]];
+    case 'POP': return [['pop', ins.reg]];
+    case 'CALL': return [['push', 'IP']];
+    case 'RET': return [['pop', 'IP'], ...move(ins.n)];
+    case 'FREE': return move(ins.n);
+    case 'UNWIND': return move(m.BP - m.SP);
+    case 'FLAG': return [['flag', 'BP']];
+    case 'READ': return [['read', ins.reg, cellIndex(m.BP + ins.offset)]];
+    case 'STORE': return [['store', ins.reg, cellIndex(m.BP + ins.offset)]];
+    default: return [];
+  }
+}
+// The part of an instruction the machine does alone.
+function finishIns(m, ins) {
+  if (ins.kind === 'CALL') { m.IP = ins.to; m.calls = [...m.calls, ins.target]; }
+  if (ins.kind === 'RET' && m.IP !== ins.addr + ins.size && m.calls.length > 1) m.calls = m.calls.slice(0, -1);
+  if (ins.kind === 'JUMP' && (ins.op === 'JMP' || m.ZF)) m.IP = ins.to;
+  if (ins.kind === 'ALU') {
+    const value = ins.from ? m[ins.from] : ins.imm;
+    const result = (ins.op === 'MOV' ? value : ins.op === 'ADD' ? m[ins.reg] + value : m[ins.reg] - value) & 0xFFFF;
+    if (ins.op !== 'CMP') m[ins.reg] = result;
+    if (ins.op !== 'MOV') m.ZF = +(result === 0);
+  }
+}
+// The correct run: the machine after each instruction, and the registers that matter in it.
+// endless: it never gets to HLT, and `after` stops where the stack runs out of room.
+function runRight(program, goal, cells) {
+  const m = newMachine(cells), after = [], watch = new Set(['BP', ...Object.keys(goal)]);
+  for (;;) {
+    const ins = program.at.get(m.IP);
+    m.IP += ins.size;
+    for (const gesture of solution(m, ins)) if (act(m, ...gesture) === 'overflow') return { after, watch: [...watch], endless: true };
+    finishIns(m, ins);
+    if (ins.reg && ins.kind !== 'STORE') watch.add(ins.reg);
+    after.push(clone(m));
+    if (ins.kind === 'HLT') return { after, watch: [...watch], endless: false };
+  }
+}
+function differences(mine, right, watch) {
+  const found = [];
+  if (mine.SP !== right.SP) found.push(['SP', mine.SP, right.SP]);
+  for (let i = 0; i < Math.min(depth(mine), depth(right)); i++) if (right.mem[i].kind !== 'junk' && mine.mem[i].v !== right.mem[i].v) found.push([`La celda ${hex(cellAddr(i))}`, mine.mem[i].v, right.mem[i].v]);
+  for (const reg of watch) if (mine[reg] !== right[reg]) found.push([reg, mine[reg], right[reg]]);
+  if (mine.IP !== right.IP) found.push(['IP', mine.IP, right.IP]);
+  return found;
+}
+const reached = (m, goal) => m.SP === TOP && Object.entries(goal).every(([reg, v]) => m[reg] === v);
+
+// A random program for Turbo; `round` opens harder shapes. rand() gives 0..1.
+function generate(rand, round) {
+  const int = (a, b) => a + Math.floor(rand() * (b - a + 1)), shuffle = list => list.map(x => [rand(), x]).sort((a, b) => a[0] - b[0]).map(x => x[1]);
+  const [r, s, t] = shuffle(['AX', 'BX', 'CX']), [f, g] = shuffle(['gira', 'mezcla', 'junta', 'salta', 'prueba', 'cuenta']);
+  const a = int(2, 9), b = int(2, 9), c = int(10, 19);
+  const shapes = [
+    () => { const regs = shuffle([r, s, t]).slice(0, int(2, 3)); return [...regs.map((x, i) => `MOV ${x},${a + i * 3}`), ...regs.map(x => `PUSH ${x}`), ...regs.map(x => `MOV ${x},0`), ...shuffle(regs).map(x => `POP ${x}`), 'HLT']; },
+    () => [`MOV ${r},${a}`, `MOV ${s},${b}`, `CALL ${f}`, 'HLT', `${f}:`, `PUSH ${s}`, `MOV ${s},${c}`, `ADD ${r},${s}`, `POP ${s}`, 'RET'],
+    () => [`MOV ${r},${a}`, `CALL ${f}`, 'HLT', `${f}:`, `PUSH ${r}`, `CALL ${g}`, `POP ${s}`, `ADD ${r},${s}`, 'RET', `${g}:`, `ADD ${r},${b}`, 'RET'],
+    () => { const callee = rand() < 0.5; return [`MOV ${r},${a}`, `PUSH ${r}`, `MOV ${r},${c}`, `CALL ${f}`, ...(callee ? [] : ['ADD SP,2']), 'HLT', `${f}:`, 'PUSH BP', 'MOV BP,SP', `MOV ${s},[BP+4]`, `ADD ${r},${s}`, 'POP BP', callee ? 'RET 2' : 'RET']; },
+    () => [`MOV ${r},${a}`, `MOV ${s},${c}`, `CALL ${f}`, 'HLT', `${f}:`, 'PUSH BP', 'MOV BP,SP', 'SUB SP,2', `MOV [BP-2],${r}`, `ADD ${r},${s}`, `MOV ${s},[BP-2]`, 'MOV SP,BP', 'POP BP', 'RET'],
+  ];
+  const src = shapes[int(0, Math.min(shapes.length - 1, 1 + Math.floor(round / 2)))]().join('|');
+  const last = runRight(assemble(src), {}).after.at(-1);
+  return { src, goal: Object.fromEntries(['AX', 'BX', 'CX'].filter(x => src.includes(`${x}`)).map(x => [x, last[x]])) };
+}
+// --- END CORE ---
+
+const WORLDS = ['Primera carga', 'Último en entrar', 'Ida y vuelta', 'Muñecas rusas', 'La bandera', 'Recursión', 'Variables propias', 'Encontrá el bug', 'Turbo'];
+const TOPICS = ['Guardar y sacar con PUSH y POP', 'Recuperar en orden inverso', 'Llamar y volver con CALL y RET', 'Funciones que llaman a funciones', 'Parámetros con BP', 'Caso base y programas sin fin', 'Lugar en la pila con SUB SP', 'Mirá cómo explota y señalá la línea', 'Programas al azar contra reloj'];
+const dark = PALETTE.mode === 'dark';
+let stars = FIXED_SEED ? {} : saved.get('stars', {});
+if (typeof stars !== 'object' || Array.isArray(stars)) stars = {};
+const total = () => LEVELS.reduce((sum, level) => sum + (stars[level.id] | 0), 0);
+let at = Math.max(0, LEVELS.findIndex(level => !stars[level.id]));
+let level, program, right, m, k, cur, last, before, fetched, error, onStart = 'fresh';
+let phase, timer, selected = 0, reading = null, rewinds, hinted, shown = new Map(), ending, warning = '';
+let rewinding = false;            // on a phone the code follows the film while rewinding, and the accused line otherwise
+let pending = 'read';             // what a tapped cell does while `reading`
+let acts = 0;                     // gestures done in this instruction
+let acted = false, confirmed = false, hasLocals = false;
+let film = [], moment = 0, suspects = [], guess = 0, cleared = new Set(), symptom = '', wrong = 0, hurry = false;    // find the bug
+let energy = 1, count = 0, programs = 0, record = FIXED_SEED ? 0 : saved.get('turbo', 0) | 0;                       // Turbo
+let shifted = false;            // Shift as it was when the key went down: a quick tap may be over by the next step
+const ON_TOUCH = { '← →': 'un toque', '↓': 'Apilar', '↑': 'Sacar', 'Shift + ↑': 'SP ↑', 'Shift + ↓': 'SP ↓', Espacio: 'Clavar', E: 'Escribir', Enter: 'Listo', H: 'Pista', X: 'Cortar' };
+const key = text => `<span class="key">${touch ? ON_TOUCH[text] ?? text : text}</span>`;
+const option = (code, name, text) => `<button class="option" data-key="${code}"><span class="key kbd">${name}</span> ${text}</button>`;
+const starsHtml = n => [0, 1, 2].map(i => `<svg class="star ${i < n ? 'on' : ''}" viewBox="0 0 24 24"><path d="M12 1l3.4 7.2 7.6 1-5.600 5.400 1.400 7.800L12 18.600 5.200 22.400l1.400-7.800L1 9.200l7.600-1z"/></svg>`).join('');
+
+// The first hint is a question; the answer is explain().
+function ask(ins) {
+  return {
+    PUSH: 'La pila crece hacia abajo. ¿SP se mueve antes o después de guardar el valor?',
+    POP: '¿Qué valor hay arriba de la pila? ¿En qué registro lo necesita lo que sigue o el objetivo?',
+    CALL: 'Cuando la función termine, ¿cómo va a saber a dónde volver? Eso se guarda ahora.',
+    RET: 'La función terminó. ¿Qué valor de la pila dice a dónde volver, y qué registro lo tiene que recibir?',
+    FREE: ins.n > 0 ? 'Quedaron bytes en la pila que nadie necesita. ¿Cómo los descartás sin pisar un registro?' : 'La función va a escribir abajo de BP. ¿Ese lugar ya está reservado?',
+    UNWIND: 'Las variables propias ya no sirven. ¿Dónde tiene que quedar SP para encontrar el BP viejo?',
+    FLAG: 'Lo que sigue usa [BP+n]. ¿BP ya apunta al marco de esta función?',
+    READ: 'Contá desde la bandera: cada celda son 2 bytes.',
+    STORE: 'Contá desde la bandera hacia abajo: cada celda son 2 bytes.',
+  }[ins.kind];
+}
+function explain(ins) {
+  switch (ins.kind) {
+    case 'PUSH': return `<b>PUSH ${ins.reg}</b>: SP baja 2 y ${ins.reg} se guarda ahí. Elegí ${ins.reg} con ${key('← →')}, apilá con ${key('↓')} y cerrá con ${key('Enter')}.`;
+    case 'POP': return `<b>POP ${ins.reg}</b>: lo que apunta SP va a ${ins.reg} y SP sube 2. Elegí ${ins.reg}, desapilá con ${key('↑')} y ${key('Enter')}.`;
+    case 'CALL': return `<b>CALL</b>: apila IP, que ya apunta a la instrucción siguiente, y salta. Elegí IP, ${key('↓')} y ${key('Enter')}.`;
+    case 'RET': return `<b>${ins.text}</b>: desapila hacia IP${ins.n ? ` y después SP sube ${ins.n} más para descartar los parámetros` : ''}. Elegí IP, ${key('↑')}${ins.n ? `, ${key('Shift + ↑')} ${ins.n / 2 > 1 ? `${ins.n / 2} veces` : 'una vez'}` : ''} y ${key('Enter')}.`;
+    case 'FREE': return `<b>${ins.text}</b>: SP ${ins.n > 0 ? 'sube' : 'baja'} ${Math.abs(ins.n)} sin copiar nada${ins.n > 0 ? '' : ', para reservar lugar'}. ${key(ins.n > 0 ? 'Shift + ↑' : 'Shift + ↓')} (de a 2 bytes) y ${key('Enter')}.`;
+    case 'UNWIND': return `<b>MOV SP,BP</b>: SP vuelve a donde está la bandera y descarta las variables propias. ${key('Shift + ↑')} hasta llegar a BP y ${key('Enter')}.`;
+    case 'STORE': return `<b>${ins.text}</b>: guarda ${ins.reg} en la celda que está ${-ins.offset} bytes abajo de BP. Elegí ${ins.reg}, ${key('E')}, ${touch ? 'tocá la celda' : `movete con ${key('↑ ↓')}, ${key('E')}`} y ${key('Enter')}.`;
+    case 'FLAG': return `<b>MOV BP,SP</b>: BP pasa a apuntar a donde está SP. Elegí BP, ${key('Espacio')} para clavar la bandera y ${key('Enter')}.`;
+    case 'READ': return `<b>${ins.text}</b>: copia la celda que está ${Math.abs(ins.offset)} bytes ${ins.offset > 0 ? 'arriba' : 'abajo'} de BP. Elegí ${ins.reg}, ${touch ? '<span class="key">Leer</span>, tocá la celda' : `${key('Espacio')}, movete con ${key('↑ ↓')}, ${key('Espacio')}`} y ${key('Enter')}.`;
+  }
+  return '';
+}
+
+// ---- Pixel art --------------------------------------------------------------
+// Everything is drawn on a small canvas (about 320×180) that the page scales up by a whole number.
+const damp = (a, b, rate, dt) => b + (a - b) * Math.exp(-rate * dt), clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const rgb = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
+const mix = (a, b, t) => { const x = rgb(a), y = rgb(b); return '#' + x.map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, '0')).join(''); };
+const INK = dark ? mix(PALETTE.background, '#000000', 0.6) : mix(PALETTE.foreground, '#000000', 0.45);
+const WALL = dark ? mix(PALETTE.background, PALETTE.muted, 0.45) : mix(PALETTE.background, PALETTE.muted, 0.3);
+const HOLE = dark ? mix(PALETTE.background, '#000000', 0.3) : mix(PALETTE.background, PALETTE.muted, 0.75);
+const METAL = dark ? mix(PALETTE.muted, PALETTE.foreground, 0.35) : mix(PALETTE.foreground, PALETTE.background, 0.35);
+document.documentElement.style.setProperty('--ink', INK);
+const PLATE = dark ? INK : mix(PALETTE.background, '#ffffff', 0.4);
+const HOT = PALETTE.red, KIND_COLOR = { data: PALETTE.cyan, ret: PALETTE.orange, bp: PALETTE.magenta, junk: METAL };
+const KIND_NAME = { data: 'DATO', ret: 'RET', bp: 'BP', junk: 'LIBRE' };
+const ROW = 18, BLOCK_W = 72, HALF = BLOCK_W / 2;
+
+let W, H, cx, top0, wallArt, lavaArt;
+const px = (g, x, y, w, h, color) => { g.fillStyle = color; g.fillRect(Math.round(x), Math.round(y), w, h); };
+const art = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c.getContext('2d'); };
+
+// A 5×7 font, one hex pair per row.
+const GLYPHS = Object.fromEntries('0:0E11131519110E 1:040C040404040E 2:0E11010204081F 3:1F02040201110E 4:02060A121F0202 5:1F101E0101110E 6:0608101E11110E 7:1F010204080808 8:0E11110E11110E 9:0E11110F01020C A:0E11111F111111 B:1E11111E11111E C:0E11101010110E D:1C12111111121C E:1F10101E10101F F:1F10101E101010 O:0E11111111110E P:1E11111E101010 R:1E11111E141211 S:0F10100E01011E T:1F040404040404 +:0004041F040400 -:0000001F000000 L:1010101010101F I:0E04040404040E M:111B1515111111 V:11111111110A04 X:11110A040A1111 U:1111111111110E H:1111111F111111 N:11191513111111 ,:00000000040408 [:0E08080808080E ]:0E02020202020E ↑:040E1504040404 ↓:04040404150E04 ←:0004081F080400 →:0004021F020400 ?:0E110102040004'
+  .split(' ').map(entry => [entry[0], entry.slice(2).match(/../g).map(pair => parseInt(pair, 16))]));
+const _words = new Map();
+function write(g, text, x, y, color) {
+  const id = text + color;
+  if (!_words.has(id)) {
+    const w = art(text.length * 6, 7);
+    [...text].forEach((ch, i) => GLYPHS[ch]?.forEach((bits, r) => { for (let c = 0; c < 5; c++) if (bits >> (4 - c) & 1) px(w, i * 6 + c, r, 1, 1, color); }));
+    _words.set(id, w.canvas);
+  }
+  g.drawImage(_words.get(id), Math.round(x), Math.round(y));
+}
+
+// The same on a small plate, for labels over the wall.
+function label(g, text, x, y, color) { px(g, x - 2, y - 2, text.length * 6 + 3, 11, PLATE); write(g, text, x, y, color); }
+
+// Ordered dithering: paint a pixel where `amount` (0..1) beats the pattern.
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+function dither(g, x, y, w, h, color, amount) {
+  g.fillStyle = color;
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) if (amount(i, j) * 16 > BAYER[(y + j & 3) * 4 + (x + i & 3)] + 0.5) g.fillRect(x + i, y + j, 1, 1);
+}
+
+function box(g, x, y, w, h, cut, fill, light, shade) {
+  for (let j = 0; j < h; j++) {
+    const edge = Math.min(j, h - 1 - j), inset = edge < cut ? cut - edge : 0;
+    px(g, x + inset, y + j, w - inset * 2, 1, INK);
+    if (j && j < h - 1) { const inner = Math.max(1, inset + 1); px(g, x + inner, y + j, w - inner * 2, 1, j < 3 ? light : j > h - 4 ? shade : fill); }
+  }
+}
+const _blocks = {};
+function blockArt(kind) {
+  if (_blocks[kind]) return _blocks[kind];
+  const g = art(BLOCK_W, 16), c = KIND_COLOR[kind], light = mix(c, '#ffffff', 0.35), shade = mix(c, '#000000', 0.32);
+  box(g, 0, 0, BLOCK_W, 16, kind === 'ret' ? 5 : kind === 'bp' ? 2 : 0, c, light, shade);
+  if (kind === 'data') for (const x of [3, 6, 64, 67]) { px(g, x, 3, 1, 10, shade); px(g, x + 1, 3, 1, 10, light); }
+  if (kind === 'ret') for (const x of [4, 64]) for (let i = 0; i < 4; i++) { px(g, x + i, 4 + i, 1, 1, INK); px(g, x + i, 11 - i, 1, 1, INK); px(g, x + i - 1, 4 + i, 1, 1, light); px(g, x + i - 1, 11 - i, 1, 1, light); }
+  if (kind === 'bp') for (const x of [3, 62]) { px(g, x, 3, 1, 10, INK); for (let i = 0; i < 5; i++) px(g, x + 1, 3 + i, 5 - Math.abs(i - 2) * 2 + (i === 2 ? 0 : 1), 1, light); }
+  px(g, 9, 3, 28, 10, INK);
+  return _blocks[kind] = g.canvas;
+}
+function paintBlock(g, x, y, cell) {
+  g.drawImage(blockArt(cell.kind), Math.round(x), Math.round(y));
+  write(g, hex(cell.v), x + 11, y + 4, dark ? mix(PALETTE.foreground, '#ffffff', 0.5) : mix(PALETTE.background, '#ffffff', 0.5));
+  write(g, KIND_NAME[cell.kind], x + 39, y + 4, INK);
+}
+function paintGhost(g, x, y, cell) {
+  const faint = mix(HOLE, PALETTE.foreground, dark ? 0.42 : 0.7);
+  if (cell.kind !== 'junk') {
+    const line = mix(HOLE, KIND_COLOR[cell.kind], 0.6);
+    for (let i = 0; i < BLOCK_W; i += 4) { px(g, x + i, y, 2, 1, line); px(g, x + i, y + 15, 2, 1, line); }
+    for (let j = 0; j < 16; j += 4) { px(g, x, y + j, 1, 2, line); px(g, x + BLOCK_W - 1, y + j, 1, 2, line); }
+  }
+  write(g, hex(cell.v), x + 4, y + 4, faint);
+}
+
+// SP is a robot that holds the whole stack up from below. k ink, w body, s shade, m arm, v visor.
+const ROBOT = [
+  'kmmk..........................kmmk', 'kmmk..........................kmmk', '.kmmk...kkkkkkkkkkkkkkkkkk...kmmk.', '..kmmkkkwwwwwwwwwwwwwwwwwwkkkmmk..',
+  '...kmmmkwvvvvvvvvvvvvvvvvwkmmmk...', '....kkkkwvvvvvvvvvvvvvvvvwkkkk....', '.......kwvvvvvvvvvvvvvvvvwk.......', '.......kwvvvvvvvvvvvvvvvvwk.......', '.......kwvvvvvvvvvvvvvvvvwk.......',
+  '.......kwvvvvvvvvvvvvvvvvwk.......', '.......kwwwwwwwwwwwwwwwwwwk.......', '.......kssssssssssssssssssk.......', '........kkkkkkkkkkkkkkkkkk........', '............kmmmmmmk..............'];
+function paintRobot(g, x, y, mood) {
+  const tone = { k: INK, w: mix(PALETTE.accent, '#ffffff', 0.25), s: mix(PALETTE.accent, '#000000', 0.25), m: METAL, v: mix(INK, '#000000', 0.4) };
+  ROBOT.forEach((line, j) => [...line].forEach((ch, i) => { if (tone[ch]) px(g, x + i, y + j, 1, 1, tone[ch]); }));
+  const eye = mood === 'dead' ? PALETTE.red : mood === 'scared' ? PALETTE.yellow : PALETTE.green, blink = mood === 'calm' && clock % 3.5 < 0.12;
+  for (const ex of [x + 11, x + 20]) {
+    if (mood === 'dead') for (const [a, b] of [[0, 0], [3, 0], [1, 1], [2, 1], [1, 2], [2, 2], [0, 3], [3, 3]]) px(g, ex + a, y + 5 + b, 1, 1, eye);
+    else if (mood === 'happy') { px(g, ex + 1, y + 5, 2, 1, eye); px(g, ex, y + 6, 1, 2, eye); px(g, ex + 3, y + 6, 1, 2, eye); }
+    else if (blink) px(g, ex, y + 7, 4, 1, eye);
+    else { px(g, ex, y + (mood === 'reading' ? 4 : 5), 3, mood === 'scared' ? 5 : 4, eye); px(g, ex + 1, y + (mood === 'reading' ? 4 : 6), 1, 2, tone.v); }
+  }
+  const flame = Math.floor(clock * 12) % 3;
+  px(g, x + 13, y + 14, 6, 1 + flame, PALETTE.yellow); px(g, x + 14, y + 15 + flame, 4, 1, PALETTE.orange);
+}
+
+function paintWall() {
+  wallCells = cap();
+  const A = H + (wallCells - 6) * ROW, g = art(W, A), low = mix(WALL, INK, 0.45), high = mix(WALL, PALETTE.foreground, 0.12), floor = top0 + wallCells * ROW + 16;
+  px(g, 0, 0, W, A, WALL);
+  // Riveted plates, with a row offset like brickwork.
+  for (let y = 0, r = 0; y < A; y += 30, r++) for (let x = -(r % 2) * 24; x < W; x += 48) {
+    px(g, x, y, 48, 1, high); px(g, x, y + 29, 48, 1, low); px(g, x + 47, y, 1, 30, low); px(g, x, y, 1, 29, high);
+    for (const [a, b] of [[4, 4], [42, 4], [4, 24], [42, 24]]) { px(g, x + a, y + b, 2, 2, low); px(g, x + a, y + b, 1, 1, high); }
+  }
+  dither(g, 0, 0, W, 40, mix(WALL, INK, 0.5), (_, j) => 0.75 - j / 50);
+  dither(g, 0, floor - 34, W, 34, mix(WALL, HOT, 0.35), (i, j) => (j / 34) * 0.9 - Math.abs(i - W / 2) / W * 0.9);
+  // Pipes.
+  for (const side of [-1, 1]) {
+    const x = cx + side * 88 - 4, c = mix(PALETTE.green, WALL, 0.45);
+    px(g, x - 1, 0, 9, floor, INK); px(g, x, 0, 7, floor, c); px(g, x + 1, 0, 2, floor, mix(c, '#ffffff', 0.3)); px(g, x + 5, 0, 2, floor, mix(c, '#000000', 0.25));
+    for (let y = 22; y < floor; y += 44) { px(g, x - 3, y, 13, 6, INK); px(g, x - 2, y + 1, 11, 4, c); px(g, x - 2, y + 1, 11, 1, mix(c, '#ffffff', 0.35)); }
+  }
+  // Machine cabinets from the 8086 years, on a ledge at each side of the data pool.
+  for (const side of [-1, 1]) for (let n = 0; n < Math.ceil((W / 2 - 98) / 36); n++) {
+    const x = cx + side * (118 + n * 36) - 16, h = 46 - (n % 2) * 8, y = floor - h, body = mix(PALETTE.foreground, WALL, dark ? 0.5 : 0.2);
+    px(g, x, y, 32, h, INK); px(g, x + 1, y + 1, 30, h - 2, body); px(g, x + 1, y + 1, 30, 2, mix(body, '#ffffff', 0.3)); px(g, x + 27, y + 3, 4, h - 4, mix(body, '#000000', 0.25));
+    if (n % 2 === 0) for (const r of [x + 9, x + 20]) { px(g, r - 4, y + 7, 8, 8, INK); px(g, r - 3, y + 6, 6, 10, INK); px(g, r - 2, y + 8, 4, 6, METAL); px(g, r - 1, y + 10, 2, 2, INK); }
+    else { px(g, x + 4, y + 6, 21, 12, INK); px(g, x + 5, y + 7, 19, 10, mix(INK, PALETTE.green, 0.25)); for (let l = 0; l < 4; l++) px(g, x + 7, y + 8 + l * 2, 5 + (l * 5) % 9, 1, PALETTE.green); }
+    for (let v = 0; v < 4; v++) px(g, x + 5, floor - 6 - v * 3, 19, 1, INK);
+  }
+  px(g, 0, floor, W, A - floor, mix(WALL, INK, 0.55)); px(g, 0, floor, W, 2, METAL); px(g, 0, floor + 2, W, 1, INK);
+  // The shaft.
+  px(g, cx - HALF - 8, 0, BLOCK_W + 16, A, INK); px(g, cx - HALF - 2, 0, BLOCK_W + 4, A, HOLE);
+  for (let i = 0; i < wallCells; i++) { px(g, cx - HALF, top0 + (i + 1) * ROW - 1, BLOCK_W, 1, mix(HOLE, INK, 0.45)); px(g, cx - HALF - 1, top0 + i * ROW + 7, 2, 2, METAL); px(g, cx + HALF - 1, top0 + i * ROW + 7, 2, 2, METAL); }
+  dither(g, cx - HALF - 2, floor - 50, BLOCK_W + 4, 56, mix(HOLE, HOT, dark ? 0.35 : 0.5), (_, j) => j / 56 * 0.8);
+  for (const x of [cx - HALF - 7, cx + HALF + 3]) { px(g, x, 0, 4, A, METAL); px(g, x, 0, 1, A, mix(METAL, '#ffffff', 0.35)); for (let y = 2; y < A; y += 6) px(g, x + 1, y, 2, 2, INK); }
+  // The hazard-striped ceiling the stack hangs from.
+  const cy = top0 - 10; box(g, cx - 54, cy, 108, 9, 1, PALETTE.yellow, PALETTE.yellow, mix(PALETTE.yellow, '#000000', 0.2));
+  for (let x = 0; x < 106; x++) for (let j = 1; j < 8; j++) if ((x + j) % 12 < 6) px(g, cx - 53 + x, cy + j, 1, 1, INK);
+  wallArt = g.canvas;
+
+  // The data the stack must never reach: a strip of bytes that scrolls.
+  const l = art(220, 48);
+  px(l, 0, 0, 216, 48, mix(HOT, PALETTE.background, dark ? 0.3 : 0.1));
+  dither(l, 0, 0, 216, 14, mix(HOT, PALETTE.yellow, 0.4), (_, j) => 0.7 - j / 14);
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 12; c++) write(l, hex(Math.floor(random() * 256)).slice(2), 3 + c * 18, 7 + r * 11, mix(HOT, dark ? '#000000' : '#ffffff', dark ? 0.45 : 0.55));
+  l.drawImage(l.canvas, 0, 0, 4, 48, 216, 0, 4, 48);     // the start again, so a slice across the seam is whole
+  lavaArt = l.canvas;
+}
+
+let view = [], flyers = [], sparks = [], platformY = 0, flagY = 0, cursorY = 0, alarm = 0, clock = 0, camY = 0, wallCells = 0;
+const cellY = i => top0 + i * ROW;                    // top of cell i, in art pixels
+
+function build() {
+  view = Array.from({ length: JUNK.length }, () => ({ x: 0 }));
+  sparks = Array.from({ length: 120 }, (_, i) => ({ life: 0, ember: i < 24, x: 0, y: 0, vx: 0, vy: 0 }));
+  addEventListener('keydown', event => { if (!event.key.startsWith('Shift')) shifted = event.shiftKey; });
+  bindPointer();
+  $('levels').innerHTML = WORLDS.map((name, w) => `<section class="world ${w === 7 ? 'bug' : w === 8 ? 'turbo' : ''}"><h2><i>${w === 7 ? '!' : w === 8 ? '∞' : w + 1}</i>${name}<small></small></h2><p class="dim">${TOPICS[w]}</p><div>`
+    + LEVELS.map((l, i) => l.w === w + 1 ? `<button data-level="${i}" title="${l.name}" aria-label="${l.id} ${l.name}">${l.turbo ? 'Jugar' : l.id.split('-')[1]}<span></span></button>` : '').join('') + '</div></section>').join('');
+  $('levels').addEventListener('click', event => { const button = event.target.closest('button'); if (button) { choose(+button.dataset.level); startRound(); } });
+  const logo = $('logo').getContext('2d');
+  write(logo, 'RET', 2, 2, INK); write(logo, 'RET', 1, 1, PALETTE.accent);
+  px(logo, 21, 4, 8, 1, PALETTE.orange); for (let i = 0; i < 3; i++) px(logo, 21 + i, 4 - i, 1, 1 + i * 2, PALETTE.orange);
+}
+
+function resized() {
+  // Whole device pixels per art pixel. On touch the shaft fits in #stage; the wall still fills the screen.
+  const box = touch ? $('stage').getBoundingClientRect() : null, dpr = devicePixelRatio;
+  const scale = box ? Math.max(1, Math.floor(Math.min(box.width / 156, box.height / 154) * dpr) / dpr) : Math.max(1, Math.floor(Math.min(innerWidth / 320, innerHeight / 180)));
+  W = Math.ceil(innerWidth / scale); H = Math.ceil(innerHeight / scale);
+  canvas.width = W; canvas.height = H;
+  canvas.style.width = `${W * scale}px`; canvas.style.height = `${H * scale}px`;
+  cx = Math.floor((box ? box.left + box.width / 2 : innerWidth / 2) / scale);
+  top0 = box ? Math.ceil(box.top / scale) + 11 : 20 + Math.floor(Math.max(0, H - 180) * 0.4);
+  paintWall();
+  platformY = cellY(m ? depth(m) : 0);
+}
+
+function burst(y, count = 16, power = 60) {
+  for (const s of sparks) {
+    if (s.ember || s.life > 0) continue;
+    if (count-- <= 0) break;
+    Object.assign(s, { life: 0.3 + random() * 0.5, x: cx + (random() - 0.5) * BLOCK_W, y, vx: (random() - 0.5) * power, vy: -random() * power, tone: random() < 0.5 ? PALETTE.yellow : PALETTE.orange });
+  }
+}
+
+// ---- Tutorial: looping clips drawn with the game's own art -------------------
+// A step is [second, key, touch label, what it does]; `at` for the finger: a register name, a cell number, or the button.
+const CLIP_REGS = ['AX', 'BX', 'BP', 'IP'];
+const say = (keys, fingers) => touch ? fingers : keys;
+const CLIPS = [
+  { title: 'Elegí un registro', text: () => say(`Con ${key('← →')} elegís con cuál vas a trabajar.`, 'Tocá el registro con el que vas a trabajar.'),
+    line: '', regs: { AX: 5, BX: 2 }, end: 4.4, steps: [
+      [0.8, '→', '', c => { c.sel = 'BX'; }, 'BX'], [1.7, '→', '', c => { c.sel = 'BP'; }, 'BP'], [2.6, '←', '', c => { c.sel = 'BX'; }, 'BX'], [3.4, '←', '', c => { c.sel = 'AX'; }, 'AX']] },
+  { title: 'Hacé lo que pide la línea', text: () => say(`${key('↓')} apila el registro y ${key('↑')} saca el de arriba. ${key('Enter')} pasa a la línea siguiente.`, `${key('↓')} guarda el registro en la pila y ${key('↑')} trae el de arriba. ${key('Enter')} pasa a la línea siguiente.`),
+    line: 'PUSH AX', regs: { AX: 5 }, end: 6.2, steps: [
+      [0.9, '↓', 'APILAR', c => act(c.m, 'push', 'AX')], [1.9, 'ENTER', 'LISTO', c => { c.line = 'POP BX'; }], [2.9, '→', '', c => { c.sel = 'BX'; }, 'BX'],
+      [3.8, '↑', 'SACAR', c => act(c.m, 'pop', 'BX')], [4.8, 'ENTER', 'LISTO', c => { c.line = 'HLT'; }]] },
+  { title: 'Mover SP sin copiar', text: () => `${key('Shift + ↑')} y ${key('Shift + ↓')} mueven SP, el robot, sin tocar los registros. Sirve para descartar o reservar lugar.`,
+    line: 'ADD SP,2', regs: { AX: 5 }, stack: [['data', 5]], end: 4.6, steps: [
+      [1.0, 'SHIFT+↑', 'SP↑', c => act(c.m, 'up')], [2.1, 'ENTER', 'LISTO', c => { c.line = 'SUB SP,2'; }], [3.1, 'SHIFT+↓', 'SP↓', c => act(c.m, 'down')]] },
+  { title: 'La bandera y las celdas', text: () => say(`Con BP elegido, ${key('Espacio')} clava la bandera. Con otro registro, ${key('Espacio')} lee una celda y ${key('E')} la escribe.`, `Con BP elegido, ${key('Espacio')} pone la bandera. Con otro registro, tocá <span class="key">Leer</span> o ${key('E')} y después la celda.`),
+    line: 'MOV BP,SP', sel: 'BP', regs: {}, stack: [['data', 5], ['ret', 0x10A], ['bp', 0]], end: 7.4, steps: [
+      [0.9, 'ESPACIO', 'CLAVAR', c => act(c.m, 'flag')], [1.9, 'ENTER', 'LISTO', c => { c.line = 'MOV AX,[BP+4]'; }], [2.8, '→', '', c => { c.sel = 'AX'; }, 'AX'],
+      [3.6, 'ESPACIO', 'LEER', c => { c.cell = 2; }], [4.3, '↑', '', c => { c.cell = 1; }, null], [4.8, '↑', '', c => { c.cell = 0; }, null],
+      [5.5, 'ESPACIO', '', c => { act(c.m, 'read', 'AX', 0); c.cell = null; }, 0], [6.3, 'ENTER', 'LISTO', c => { c.line = 'HLT'; }]] },
+  { title: 'Si te equivocás, explota después', text: () => `El juego no te frena. Acá quedó un 3 donde iba la vuelta, y RET salta a la nada. Después podés rebobinar. ${say('<span class="key">Retroceso</span>', '<span class="key">Deshacer</span>')} corrige a tiempo y ${key('H')} te ayuda.`,
+    line: 'RET', sel: 'IP', regs: { AX: 3, IP: 0x10B }, stack: [['data', 3]], end: 5.2, steps: [
+      [1.0, '↑', 'SACAR', c => act(c.m, 'pop', 'IP')], [2.1, 'ENTER', 'LISTO', c => { c.boom = true; }]] },
+];
+let clip = 0, clipTime = 0;
+const tutored = () => FIXED_SEED || total() > 0 || saved.get('tutorial', false);
+
+function showClip(i) {
+  clip = i; clipTime = 0;
+  const last = i === CLIPS.length;
+  $('clip-title').textContent = last ? 'Todos los controles' : CLIPS[i].title;
+  $('clip').hidden = last; $('clip-text').hidden = last; $('all-controls').hidden = !last;
+  if (!last) $('clip-text').innerHTML = CLIPS[i].text();
+  $('clip-dots').innerHTML = Array.from({ length: CLIPS.length + 1 }, (_, n) => `<i class="${n === i ? 'on' : ''}"></i>`).join('');
+  $('clip-keys').innerHTML = (i ? option('ArrowLeft', '←', 'anterior') : '') + option('ArrowRight', '→', last ? (_helpFrom === 'play' ? 'a jugar' : 'cerrar') : 'siguiente') + (last ? '' : option('Escape', 'Esc', 'saltear'));
+}
+// Keys on the tutorial; returns true when it should close.
+function helpInput() {
+  if (['Escape', '?', '/', 'p', 'q'].some(k => _pressed.has(k))) return true;
+  if (wasPressed('left')) { if (clip) showClip(clip - 1); }
+  else if (wasPressed('right') || wasPressed('action')) { if (clip === CLIPS.length) return true; showClip(clip + 1); sound(520, 0.05, 'triangle'); }
+  return false;
+}
+function closeHelp() {
+  if (_helpFrom !== 'play') return show(_helpFrom);
+  if (!FIXED_SEED) saved.set('tutorial', true);
+  startRound();
+}
+
+function paintClip(dt) {
+  const c = CLIPS[clip];
+  if (!c) return;
+  clipTime = (clipTime + dt) % c.end;
+  const g = $('clip').getContext('2d'), mid = 118, left = mid - HALF, y0 = 8;
+  const s = { m: newMachine(3), sel: c.sel ?? 'AX', line: c.line, cell: null, boom: false };
+  Object.assign(s.m, c.regs); s.m.IP = c.regs.IP ?? 0x104;
+  for (const [kind, v] of c.stack ?? []) { s.m.mem[depth(s.m)] = { v, kind }; s.m.SP -= 2; }
+  let step = null, from = depth(s.m);
+  for (const one of c.steps) if (one[0] <= clipTime) { from = depth(s.m); one[3](s); step = one; }
+  const age = step ? clipTime - step[0] : 9, ease = 1 - Math.exp(-age * 14), d = depth(s.m);
+
+  px(g, 0, 0, 160, 100, WALL);
+  px(g, left - 4, 0, BLOCK_W + 8, 100, INK); px(g, left - 2, 0, BLOCK_W + 4, 100, HOLE);
+  for (let x = 0; x < BLOCK_W + 8; x++) for (let j = 0; j < 5; j++) px(g, left - 4 + x, j, 1, 1, (x + j) % 10 < 5 ? PALETTE.yellow : INK);
+  s.m.mem.forEach((cell, i) => {
+    const y = y0 + i * ROW;
+    if (i < d) paintBlock(g, left - (i === d - 1 && d > from ? (1 - ease) * 90 : 0), y, cell); else paintGhost(g, left, y, cell);
+  });
+  const sp = Math.round(y0 - 1 + (from + (d - from) * ease) * ROW);
+  px(g, left - 4, sp - 1, BLOCK_W + 8, 5, INK); px(g, left - 3, sp, BLOCK_W + 6, 3, PALETTE.accent);
+  paintRobot(g, mid - 17, sp + 4, s.boom ? 'dead' : s.cell !== null ? 'reading' : 'calm');
+  const b = depth({ SP: s.m.BP });
+  if (b > 0 && b <= 3) { const y = y0 + (b - 1) * ROW; px(g, left - 9, y, 2, 15, METAL); for (let i = 0; i < 9; i++) px(g, left - 7, y + i, 7 - Math.abs(i - 4), 1, PALETTE.magenta); }
+  if (s.cell !== null) { const y = y0 + s.cell * ROW - 1; for (const yy of [y, y + 17]) px(g, left - 1, yy, BLOCK_W + 2, 1, PALETTE.yellow); for (const x of [left - 2, left + BLOCK_W + 1]) px(g, x, y, 1, 18, PALETTE.yellow); }
+
+  if (s.line) { px(g, 0, 2, s.line.length * 6 + 3, 11, INK); write(g, s.line, 2, 4, PALETTE.yellow); }
+  CLIP_REGS.forEach((r, i) => {
+    const y = 18 + i * 14, on = r === s.sel;
+    px(g, 2, y, 56, 12, on ? PALETTE.accent : INK); px(g, 3, y + 1, 54, 10, on ? mix(PALETTE.accent, PLATE, 0.65) : PLATE);
+    write(g, r, 6, y + 3, r === 'BP' ? PALETTE.magenta : r === 'IP' ? PALETTE.orange : PALETTE.foreground); write(g, hex(s.m[r]), 30, y + 3, PALETTE.foreground);
+  });
+
+  // The key or button for this step, pressed right as the step happens.
+  const now = c.steps.find(one => clipTime > one[0] - 0.45 && clipTime < one[0] + 0.4);
+  if (now && !(touch && now[4] === null)) {
+    const down = clipTime > now[0] - 0.08, name = touch ? now[2] : now[1], target = touch ? now[4] : undefined;
+    let fx = 34, fy = 90;
+    if (name) {
+      const w = name.length * 6 + 9, y = 81 + (down ? 2 : 0);
+      px(g, 2, 83, w, 15, INK); px(g, 2, y, w, 14, INK); px(g, 3, y + 1, w - 2, 11, down ? PALETTE.accent : PALETTE.foreground); write(g, name, 7, y + 3, PALETTE.background);
+      fx = w - 1; fy = 89;
+    }
+    if (typeof target === 'string') { fx = 57; fy = 26 + CLIP_REGS.indexOf(target) * 14; }
+    if (typeof target === 'number') { fx = mid + 28; fy = y0 + target * ROW + 10; }
+    if (touch) {
+      const x = Math.round(fx), y = Math.round(fy + (down ? 0 : 4)), skin = mix(PALETTE.foreground, '#ffffff', 0.5);
+      if (down) for (const [a, q] of [[-5, -2], [7, -2], [1, -7], [-3, -6], [5, -6]]) px(g, x + a, y + q, 1, 2, PALETTE.yellow);
+      px(g, x, y - 1, 4, 12, INK); px(g, x - 3, y + 5, 11, 9, INK); px(g, x + 1, y, 2, 8, skin); px(g, x - 2, y + 6, 9, 7, skin);
+    }
+  }
+  if (s.boom) { dither(g, 0, 0, 160, 100, HOT, () => Math.max(0, 0.32 - age * 0.3)); label(g, '0003 ?', 6, 84, PALETTE.red); }
+}
+
+// ---- The next control, for guided levels and revealed answers ----------------
+function nextControl() {
+  if (phase !== 'wait' || level.turbo || !(level.guide || hint(cur.addr) === 2)) return null;
+  const plan = solution(fetched, cur), same = clone(fetched);
+  for (const g of plan.slice(0, acts)) act(same, ...g);
+  if (acts > plan.length || JSON.stringify(same) !== JSON.stringify(m)) return { name: say('Retroceso', 'Deshacer'), code: 'Backspace' };
+  const g = plan[acts];
+  if (!g) return { name: say('Enter', 'Listo'), code: 'Enter' };
+  const [what, reg, index] = g, want = REGS.indexOf(reg);
+  if (reg && want !== selected) return { name: say(((want - selected + 5) % 5) <= 2 ? '→' : '←', reg), reg: want };
+  if (what === 'read' || what === 'store') {
+    const code = what === 'read' ? 'Space' : 'e', keys = what === 'read' ? 'Espacio' : 'E';
+    if (reading === null) return { name: say(keys, what === 'read' ? 'Leer' : 'Escribir'), code };
+    if (touch) return { name: `la celda ${hex(cellAddr(index))}` };
+    return { name: reading > index ? '↑' : reading < index ? '↓' : keys };
+  }
+  return { push: { name: say('↓', 'Apilar'), code: 'ArrowDown' }, pop: { name: say('↑', 'Sacar'), code: 'ArrowUp' }, up: { name: say('Shift + ↑', 'SP ↑'), code: 'ArrowUp', shift: true },
+    down: { name: say('Shift + ↓', 'SP ↓'), code: 'ArrowDown', shift: true }, flag: { name: say('Espacio', 'Clavar'), code: 'Space' } }[what];
+}
+function pointNext(next) {
+  document.querySelectorAll('.next').forEach(el => el.classList.remove('next'));
+  if (!next) return;
+  if (next.reg !== undefined) document.querySelector(`[data-reg="${next.reg}"]`)?.classList.add('next');
+  else if (next.code) document.querySelector(`#pad [data-key="${next.code}"]${next.shift ? '[data-shift]' : ':not([data-shift])'}`)?.classList.add('next');
+}
+
+// ---- Panels -----------------------------------------------------------------
+const cap = () => m?.mem.length ?? 6;
+const hint = addr => shown.get(addr) | 0;                  // 0 nothing, 1 the question, 2 the answer
+const list = items => items.reduce((out, name) => { const last = out.at(-1); if (last?.name === name) last.n++; else out.push({ name, n: 1 }); return out; }, [])
+  .map(({ name, n }) => n > 1 ? `${name} ×${n}` : name).join(' → ');
+function autoText(ins) {
+  if (ins.kind === 'HLT') return 'HLT: a ver cómo quedó todo…';
+  const why = ins.op === 'CMP' ? `: compara ${ins.reg} (${hex(m[ins.reg])}) con ${hex(ins.from ? m[ins.from] : ins.imm)} y deja ZF en ${+(m[ins.reg] === (ins.from ? m[ins.from] : ins.imm))}`
+    : ins.op === 'JE' ? (m.ZF ? `: ZF es 1, salta a ${ins.target}` : ': ZF es 0, sigue de largo') : '';
+  return `<b>${ins.text}</b>${why} <span class="dim">· la hace sola la CPU</span>`;
+}
+function tipText() {
+  if (phase === 'ending') return ending.detail;
+  if (warning) return warning;
+  if (phase === 'watch') return `<b>${cur.text}</b> <span class="dim">· mirá cómo corre ${touch ? '' : '· cualquier tecla lo acelera'}</span>`;
+  if (phase === 'point' && touch) return `${symptom} Tocá la línea culpable y <span class="key">Acusar</span>. Cuadro ${moment + 1} de ${film.length}.`;
+  if (phase === 'point') return `${symptom} ${key('↑ ↓')} señalá la línea culpable · ${key('Enter')} acusar · ${key('← →')} rebobinar (${moment + 1}/${film.length})`;
+  if (phase === 'auto') return autoText(cur);
+  if (reading !== null && touch) return pending === 'read' ? `Tocá la celda que querés copiar a ${REGS[selected]}.` : `Tocá la celda donde querés escribir ${REGS[selected]}.`;
+  if (reading !== null) return `Celda para ${REGS[selected]}: movete con ${key('↑ ↓')} · ${key('Espacio')} copia la celda a ${REGS[selected]} · ${key('E')} escribe ${REGS[selected]} en la celda`;
+  if (level.turbo) return `<b>${cur.text}</b> · ${key('Enter')} al terminar`;
+  if (level.guide || hint(cur.addr) === 2) return explain(cur);
+  if (hint(cur.addr) === 1) return `${ask(cur)} <span class="dim">· ${key('H')} otra vez muestra la respuesta (cuesta una estrella)</span>`;
+  if (cur.gap) return `<b>???</b> ¿Qué falta acá? Mirá la pila, lo que sigue y el objetivo. ${key('Enter')} al terminar · ${key('H')} pista`;
+  if (touch) return `Elegí un registro y qué hacer con él. ${key('Enter')} cuando termines la instrucción.`;
+  return `${key('← →')} registro · ${key('↓')} apilar · ${key('↑')} desapilar · ${key('Shift + ↑↓')} mover SP · ${key('Espacio')} BP / leer · ${key('E')} escribir · ${key('Enter')} listo · ${key('H')} pista`;
+}
+function showPanels() {
+  $('level-name').textContent = level.turbo ? `Turbo · ${count} instrucciones` : `${level.id} · ${level.name}`;
+  $('energy').hidden = !level.turbo;
+  const rows = program.lines.map(l => l.label ? `<div class="line label">${l.label}</div>`
+    : `<div data-addr="${l.addr}" class="line ${l === cur ? 'now' : ''} ${l.gap ? 'gap' : ''} ${phase === 'point' && l === suspects[guess] ? 'guess' : ''} ${cleared.has(l.addr) ? 'cleared' : ''}"><span class="dim">${hex(l.addr)}</span><b>${l.gap && hint(l.addr) < 2 ? '???' : l.text}</b></div>`).join('');
+  $('program').style.setProperty('--lines', program.lines.length + 3);
+  $('program').innerHTML = `<h2 class="dim">PROGRAMA</h2><div id="calls">${list(m.calls)}</div>${rows}`;
+  const flags = program.lines.some(l => l.op === 'CMP') ? `<div class="reg SP"><b>ZF</b><span>${m.ZF}</span></div>` : '';
+  $('regs').innerHTML = '<h2 class="dim">REGISTROS</h2>' + REGS.map((r, i) => `<div data-reg="${i}" class="reg ${r} ${i === selected && phase !== 'point' && phase !== 'watch' ? 'sel' : ''}"><b>${r}</b><span>${hex(m[r])}</span></div>`).join('')
+    + `<div class="reg SP"><b>SP</b><span>${hex(m.SP)}</span></div>${flags}`;
+  $('goal').innerHTML = `<span class="dim">OBJETIVO${touch ? '' : ' AL LLEGAR A HLT'}</span><br>${Object.entries(level.goal).map(([r, v]) => `${r} = ${hex(v)}`).join('<br>')}<br>SP = ${hex(TOP)}${touch ? '' : ' <span class="dim">(pila vacía)</span>'}<span class="spnow">SP ahora ${hex(m.SP)}${flags ? ` · ZF ${m.ZF}` : ''}</span>${level.w === 6 ? touch ? `<button class="option" data-key="x">Cortar</button>` : `<br>${key('X')} cortar, si no termina nunca` : ''}`;
+  if (touch) {
+    showPad();
+    const line = (rewinding ? null : document.querySelector('#program .guess')) ?? document.querySelector('#program .now'), box = $('program');
+    if (line) box.scrollTop = line.offsetTop - (box.clientHeight - line.offsetHeight) / 2;
+  }
+  const tip = $('tip');
+  tip.classList.toggle('bad', !!warning || phase === 'ending' && !ending.won);
+  const next = nextControl();
+  tip.innerHTML = (next && !warning ? `<span class="now-key">${next.name}</span>` : '') + tipText();
+  pointNext(next);
+}
+const button = (code, text, extra = '') => `<button data-key="${code}" ${extra}>${text}</button>`;
+function showPad() {
+  const reg = REGS[selected], cell = reg === 'BP' || reg === 'IP' ? 'disabled' : '';
+  const html = phase === 'watch' ? button('Space', 'Acelerar', 'class="all"')
+    : phase === 'point' ? button('ArrowLeft', '← Atrás', 'class="wide"') + button('ArrowRight', 'Adelante →', 'class="wide"') + button('ArrowUp', '↑ Línea', 'class="wide"') + button('ArrowDown', '↓ Línea', 'class="wide"') + button('Enter', 'Acusar', 'class="ok"')
+    : button('ArrowDown', 'Apilar') + button('ArrowUp', 'Sacar') + button('ArrowDown', 'SP ↓', 'data-shift') + button('ArrowUp', 'SP ↑', 'data-shift')
+      + (reg === 'BP' ? button('Space', 'Clavar') : button('Space', 'Leer', cell)) + button('e', 'Escribir', cell) + button('Backspace', 'Deshacer') + button('h', 'Pista') + button('Enter', 'Listo', 'class="ok"');
+  if ($('pad').dataset.html !== html) { $('pad').innerHTML = html; $('pad').dataset.html = html; }
+}
+// Registers, code lines and cells answer to the pointer directly, with a finger or a mouse.
+function touchCell(event) {
+  if (state !== 'playing' || phase !== 'wait' || reading === null) return;
+  const scale = canvas.clientWidth / W, x = event.clientX / scale - cx, i = Math.floor((event.clientY / scale + camY - top0) / ROW);
+  if (Math.abs(x) > HALF + 36 || i < 0 || i >= cap()) return;
+  reading = null; warning = '';
+  gesture(pending, REGS[selected], i);
+}
+function bindPointer() {
+  $('pad').addEventListener('pointerdown', event => { const b = event.target.closest('button'); if (b && !b.disabled && state === 'playing') { event.preventDefault(); tap(b); } });
+  $('regs').addEventListener('pointerdown', event => {
+    const el = event.target.closest('[data-reg]');
+    if (!el || state !== 'playing' || !['wait', 'auto'].includes(phase)) return;
+    selected = +el.dataset.reg; reading = null; warning = '';
+    sound(480 + selected * 40, 0.04, 'triangle', undefined, 0.06);
+    showPanels();
+  });
+  $('program').addEventListener('click', event => {
+    const i = suspects.findIndex(l => l.addr === +event.target.closest('[data-addr]')?.dataset.addr);
+    if (state === 'playing' && phase === 'point' && i >= 0) { guess = i; rewinding = false; warning = ''; sound(520, 0.04, 'triangle', undefined, 0.06); showPanels(); }
+  });
+}
+function flash(reg) { const el = document.querySelector(`.reg.${reg}`); el?.classList.add('pop'); }
+
+function choose(i) {
+  at = clamp(i, 0, LEVELS.length - 1);
+  onStart = 'fresh';
+  document.querySelectorAll('#levels button').forEach((b, j) => {
+    b.classList.toggle('sel', j === at);
+    b.querySelector('span').innerHTML = LEVELS[j].turbo ? (record ? `récord: ${record}` : '') : starsHtml(stars[LEVELS[j].id] | 0);
+  });
+  document.querySelectorAll('.world').forEach((card, n) => {
+    const own = LEVELS.filter(l => l.w === n + 1 && !l.turbo), won = own.reduce((sum, l) => sum + (stars[l.id] | 0), 0);
+    card.classList.toggle('here', LEVELS[at].w === n + 1);
+    card.classList.toggle('full', own.length > 0 && won === own.length * 3);
+    card.querySelector('small').textContent = own.length ? `${won}/${own.length * 3}` : '';
+  });
+  const { id, name } = LEVELS[at], chip = document.querySelector('#levels button.sel');
+  // The first row shows its whole card, title included; the rest scroll just enough.
+  (chip.offsetTop - chip.parentElement.offsetTop < 10 ? chip.closest('.world') : chip).scrollIntoView({ block: 'nearest' });
+  $('chosen').innerHTML = `<span class="key">${id}</span>${id === 'Turbo' ? '' : ' · ' + name}`;
+}
+// Up and down go to the closest level in the next row on screen, whatever the number of columns.
+function chooseRow(way) {
+  const all = [...document.querySelectorAll('#levels button')].map((b, i) => { const r = b.getBoundingClientRect(); return { i, x: r.left + r.width / 2, y: r.top + r.height / 2 }; }), me = all[at];
+  const next = all.filter(o => (o.y - me.y) * way > 10).sort((a, b) => Math.abs(a.y - me.y) - Math.abs(b.y - me.y) || Math.abs(a.x - me.x) - Math.abs(b.x - me.x));
+  const row = next.filter(o => Math.abs(o.y - next[0].y) < 10).sort((a, b) => Math.abs(a.x - me.x) - Math.abs(b.x - me.x));
+  if (row.length) choose(row[0].i);
+}
+function toTitle() { onStart = 'fresh'; reset(); show('title'); choose(at); }
+
+function screenInput(pressed) {
+  if (state === 'title') {
+    const is = action => ACTIONS[action].includes(pressed);
+    if (is('left')) choose(at - 1); else if (is('right')) choose(at + 1); else if (is('up')) chooseRow(-1); else if (is('down')) chooseRow(1); else return false;
+    sound(520, 0.05, 'triangle');
+    return true;
+  }
+  if (pressed === 'l') { toTitle(); return true; }
+  if (pressed === 'r') { onStart = 'fresh'; startRound(); return true; }
+  return false;
+}
+
+// ---- Rules ------------------------------------------------------------------
+// phase: auto (the CPU alone), wait (the player), ending; and for bugs, watch (the program runs) and point.
+function reset() {
+  if (onStart === 'next') at = Math.min(at + 1, LEVELS.length - 1);
+  const rewind = onStart === 'rewind' && error;
+  onStart = 'fresh';
+  level = LEVELS[at];
+  count = programs = 0; energy = 1;
+  film = []; suspects = []; cleared = new Set(); symptom = ''; wrong = 0;
+  if (level.turbo) level = { ...level, ...generate(random, 0) };
+  load();
+  if (rewind) { m = clone(error.before); k = error.k; rewinds++; }
+  else { rewinds = 0; hinted = false; shown = new Map(); }
+  error = null; last = null; ending = null;
+  selected = 0; camY = 0;
+  score = total();
+  if (wallCells !== cap()) paintWall();
+  fetch8086();
+}
+function load() {
+  program = assemble(level.src);
+  right = runRight(assemble(level.bug ? fixed(level) : level.src), level.goal, level.cells);
+  m = newMachine(level.cells);
+  k = 0; reading = null; warning = '';
+  hasLocals = level.src.includes('[BP-');
+}
+
+function fetch8086() {
+  const ins = program.at.get(m.IP);
+  if (!ins) {
+    finale(false, 'SALTO A LA BASURA', last?.kind === 'RET' && last.jumped ? `RET cargó ${hex(m.IP)} en IP y saltó ahí: no hay ninguna instrucción.` : `IP llegó a ${hex(m.IP)}, donde no hay ninguna instrucción.`);
+    return;
+  }
+  before = clone(m);
+  cur = ins;
+  m.IP += ins.size;            // as on the real chip, IP already points at the next instruction
+  fetched = clone(m);
+  acted = confirmed = false; acts = 0;
+  if (level.bug) film.push({ m: clone(m), cur });
+  phase = level.bug ? 'watch' : isManual(ins) ? 'wait' : 'auto';
+  timer = level.bug ? (hurry ? 0.04 : 0.45) : level.turbo ? 0.15 : ins.kind === 'HLT' ? 0.9 : ins.op === 'CMP' || ins.op === 'JE' ? 1.1 : 0.6;
+  showPanels();
+}
+
+function finishCurrent() {
+  const jumped = m.IP !== fetched.IP;
+  finishIns(m, cur);
+  if (level.turbo && isManual(cur)) {
+    const diff = differences(m, right.after[k], right.watch);
+    if (diff.length) return stumble(`${cur.text}: ${diff[0][0]} quedó en ${hex(diff[0][1])} y tenía que quedar en ${hex(diff[0][2])}.`);
+    count++;
+    energy = Math.min(1, energy + 0.16);
+  }
+  if (!error && !level.bug) blame();
+  if (cur.kind === 'CALL') sound(300, 0.18, 'triangle', 620, 0.12);
+  else if (jumped) sound(620, 0.18, 'triangle', 300, 0.12);
+  else if (phase === 'auto') sound(700, 0.03, 'square', 700, 0.03);
+  else sound(500, 0.05, 'triangle', 700, 0.07);
+  k++;
+  last = { ...cur, jumped };
+  if (cur.kind !== 'HLT') return fetch8086();
+  if (level.turbo) {
+    programs++;
+    energy = Math.min(1, energy + 0.2);
+    sound(660, 0.2, 'triangle', 990, 0.12); burst(cellY(1), 40, 140);
+    level = { ...LEVELS[at], ...generate(random, programs) };
+    last = null;
+    load();
+    return fetch8086();
+  }
+  if (reached(m, level.goal)) return finale(true, 'VOLVISTE A CASA', 'El programa llegó a HLT con todo en su lugar.');
+  if (m.SP !== TOP) return finale(false, 'LA PILA QUEDÓ SUCIA', `El programa terminó con SP en ${hex(m.SP)}: quedaron ${TOP - m.SP} bytes sin sacar.`);
+  const [reg, v] = Object.entries(level.goal).find(([r, x]) => m[r] !== x);
+  finale(false, 'RESULTADO CORRUPTO', `El programa terminó, pero ${reg} vale ${hex(m[reg])} y tenía que valer ${hex(v)}.`);
+}
+// Remember the first instruction that left the machine different from the correct run.
+function blame() {
+  if (!right.after[k]) return;
+  const diff = differences(m, right.after[k], right.watch);
+  if (diff.length) error = { k, ins: cur, before, mine: clone(m), right: right.after[k], diff };
+}
+// Turbo does not wait for the explosion: a mistake costs energy and the instruction starts over.
+function stumble(text) {
+  energy -= 0.25;
+  m = clone(fetched);
+  acted = confirmed = false; reading = null;
+  shake = 0.35; alarm = 0.7;
+  noise(0.25, 0.3, 700); sound(180, 0.25, 'sawtooth', 90, 0.12);
+  warning = text;
+  showPanels();
+}
+
+function finale(won, title, detail) {
+  if (level.bug && phase === 'watch') return startPointing(detail);
+  phase = 'ending';
+  ending = { won, title, detail };
+  timer = won ? 0.9 : 1.5;
+  if (won) for (const l of program.lines) shown.set(l.addr, 2);
+  if (won) { [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => sound(f, 0.3, 'triangle', f, 0.12), i * 90)); burst(cellY(Math.max(2, depth(m))), 90, 170); }
+  else { shake = 0.7; alarm = 1; noise(0.8, 0.35, 500); sound(200, 0.8, 'sawtooth', 40, 0.15); burst(cellY(depth(m)), 60, 150); }
+  showPanels();
+}
+
+// ---- Find the bug: the program ran and failed; the player points at the guilty line.
+function startPointing(detail) {
+  film.push({ m: clone(m), cur });
+  moment = film.length - 1;
+  symptom = detail;
+  suspects = program.lines.filter(l => !l.label);
+  guess = 0;
+  hurry = false; rewinding = true;
+  phase = 'point';
+  shake = 0.7; alarm = 1; noise(0.8, 0.35, 500); sound(200, 0.8, 'sawtooth', 40, 0.15); burst(cellY(depth(m)), 60, 150);
+  showPanels();
+}
+function pointing(did) {
+  rewinding = did === 'left' || did === 'right';
+  if (did === 'left' || did === 'right') {
+    moment = clamp(moment + (did === 'left' ? -1 : 1), 0, film.length - 1);
+    m = clone(film[moment].m); cur = film[moment].cur;
+    sound(400 + moment * 8, 0.04, 'triangle', undefined, 0.06);
+  } else if (did === 'up' || did === 'down') {
+    guess = (guess + (did === 'up' ? suspects.length - 1 : 1)) % suspects.length;
+    sound(520, 0.04, 'triangle', undefined, 0.06);
+  } else if (did === 'done' || did === 'use') {
+    const line = suspects[guess];
+    if (line.bug) return finale(true, '¡LO ENCONTRASTE!', `Era <b>${line.text}</b> y tenía que ser <b>${level.fix}</b>. ${level.why}`);
+    cleared.add(line.addr);
+    wrong++;
+    sound(160, 0.25, 'square', 100, 0.09); shake = 0.25;
+    if (wrong === 3) return finale(false, 'SE ESCAPÓ', `Era <b>${suspects.find(l => l.bug).text}</b> y tenía que ser <b>${level.fix}</b>. ${level.why}`);
+    warning = `${line.text} está bien. ${wrong === 1 ? 'Te quedan 2 intentos.' : 'Te queda 1 intento.'} Rebobiná con ← → para ver dónde se tuerce.`;
+  } else if (did === 'hint') warning = 'Acá la pista es la película: rebobiná con ← → y mirá la pila paso a paso.';
+  showPanels();
+}
+
+function autopsy() {
+  const { ins, mine, right: ok, diff } = error, rows = [];
+  const cells = Math.max(depth(mine), depth(ok));
+  const row = (name, a, b, same = a === b) => rows.push(`<tr><td class="dim">${name}</td><td class="${same ? '' : 'bad'}">${a}</td><td class="${same ? '' : 'good'}">${b}</td></tr>`);
+  // Deep stacks only show from the first cell that differs, with one above for context.
+  const cell = (x, i) => i < depth(x) ? x.mem[i].kind === 'junk' ? 'libre' : hex(x.mem[i].v) : '—';
+  let first = 0;
+  while (first < cells - 1 && cell(mine, first) === cell(ok, first)) first++;
+  for (let i = cells > 6 ? Math.min(Math.max(0, first - 1), cells - 6) : 0, n = 0; i < cells && n < 6; i++, n++) row(hex(cellAddr(i)), cell(mine, i), cell(ok, i));
+  row('SP', hex(mine.SP), hex(ok.SP));
+  for (const [name, a, b] of diff) if (REGS.includes(name)) row(name, hex(a), hex(b));
+  const [what, a, b] = diff[0] ?? ['SP', mine.SP, ok.SP];
+  return `<p>${ending.won ? 'Pero funcionó de casualidad. ' : ''}El primer error fue en <b class="key">${hex(ins.addr)} ${ins.text}</b>:<br>${what} quedó en ${hex(a)} y tenía que quedar en ${hex(b)}.</p>
+    <table><tr class="dim"><td></td><td>tu máquina</td><td>la correcta</td></tr>${rows.join('')}</table><p class="dim">${explain(ins).split('. ')[0]}.</p>`;
+}
+
+function conclude() {
+  const { won, title, detail } = ending;
+  let earned = 0;
+  if (won) {
+    earned = level.bug ? 3 - wrong : 1 + (!rewinds && !error) + !hinted;
+    if (earned > (stars[level.id] | 0)) { stars[level.id] = earned; if (!FIXED_SEED) saved.set('stars', stars); }
+    score = total();
+  }
+  const beaten = level.turbo && count > record;
+  if (beaten) { record = count; if (!FIXED_SEED) saved.set('turbo', record); }
+  endRound(won, { title });
+  $('over-detail').innerHTML = detail;
+  $('autopsy').innerHTML = error && !level.turbo ? autopsy() : '';
+  $('over-best').innerHTML = won ? starsHtml(earned) : beaten ? '¡Nuevo récord!' : '';
+  const lost = !won ? [] : level.bug ? [wrong && `${wrong} ${wrong === 1 ? 'acusación equivocada' : 'acusaciones equivocadas'}`] : [rewinds && 'rebobinaste', error && !rewinds && 'hubo un paso mal', hinted && 'viste la respuesta'];
+  if (lost.some(Boolean)) $('over-best').insertAdjacentHTML('beforeend', `<div class="dim" style="font-size:16px">${lost.filter(Boolean).join(' y ')}</div>`);
+  const next = won ? (LEVELS[at + 1].turbo ? 'jugar Turbo' : 'siguiente nivel') : error && !level.turbo ? 'rebobinar hasta el error' : 'jugar de nuevo';
+  $('over-keys').innerHTML = option('Space', 'Espacio', next) + (next === 'jugar de nuevo' ? '' : option('r', 'R', 'empezar de nuevo')) + option('l', 'L', 'niveles');
+  onStart = won ? 'next' : 'rewind';
+}
+
+function gesture(what, reg, index) {
+  const old = depth(m), result = act(m, what, reg, index);
+  if (result === 'overflow') {
+    if (level.turbo) return stumble('La pila llegó a la zona de datos.');
+    // With no mistake so far and the right run overflowing here too, the program itself is endless.
+    if (!error && !level.bug && right.after[k]) error = { k, ins: cur, before, mine: clone(m), right: right.after[k], diff: differences(m, right.after[k], right.watch) };
+    finale(false, 'STACK OVERFLOW', `La pila llegó a la zona de datos y los pisó. ${right.endless && !error ? level.why : 'El 8086 no te avisa.'}`);
+    return;
+  }
+  if (result) { warning = result; sound(140, 0.15, 'square', 110, 0.08); return; }
+  acted = true; acts++;
+  const d = depth(m);
+  if (what === 'push') { view[old].x = 110; noise(0.12, 0.25, 900); sound(260 - d * 14, 0.16, 'triangle', 130 - d * 6, 0.2); burst(cellY(old) + 16, 10); }
+  if (what === 'store') { view[index].x = 110; noise(0.12, 0.2, 1400); sound(360, 0.14, 'triangle', 240, 0.16); }
+  if (what === 'pop' || what === 'read') {
+    const i = what === 'pop' ? old - 1 : index;
+    flyers.push({ life: 0.3, x: cx - HALF, y: cellY(i) + 1, cell: { ...m.mem[i] } });
+    noise(0.07, 0.15, 2500); sound(300, 0.14, 'triangle', 520, 0.14);
+  }
+  if (what === 'up' || what === 'down') { noise(0.05, 0.12, 1500); sound(what === 'up' ? 330 : 220, 0.06, 'square', undefined, 0.04); }
+  if (what === 'flag') { noise(0.08, 0.2, 3000); sound(440, 0.2, 'triangle', 880, 0.14); }
+  if (d >= cap() - 1 && d > old) { alarm = 0.8; sound(740, 0.3, 'square', 600, 0.06); }
+  showPanels();
+  if (reg && what !== 'push' && what !== 'store') flash(reg);
+}
+
+function cut() {
+  if (right.endless && !error) return finale(true, 'BIEN CORTADO', `No iba a terminar nunca. ${level.why}`);
+  if (right.endless) return finale(false, 'CORTASTE TARDE', 'Era cierto que no terminaba, pero antes hubo un paso mal.');
+  finale(false, 'ESTE SÍ TERMINABA', `El caso base llega: seguí ${key('AX')} en cada vuelta y vas a ver que alcanza el 0.`);
+}
+
+const KEYS = ['left', 'right', 'up', 'down', 'use', 'done', 'undo', 'hint', 'store', 'cut'];
+function update(dt) {
+  let did = KEYS.find(wasPressed);
+  if (phase === 'ending') { timer -= dt; if (timer <= 0) conclude(); return; }
+  if (phase === 'watch') {
+    if (did) { hurry = true; timer = Math.min(timer, 0.04); }
+    timer -= dt;
+    if (timer > 0) return;
+    for (const args of solution(m, cur)) { gesture(...args); if (phase !== 'watch') return; }
+    finishCurrent();
+    return;
+  }
+  if (phase === 'point') { if (did) { warning = ''; pointing(did); } return; }
+  if (phase === 'auto') {
+    timer -= dt;
+    if (did) {
+      // Any key hurries the CPU along. Space, Enter and undo do only that; the rest is what the
+      // player already wants to do next, so it carries over to their own instruction.
+      const carries = !['use', 'done', 'undo'].includes(did);
+      do finishCurrent(); while (carries && phase === 'auto');
+      if (!carries || phase !== 'wait') return;
+    } else { if (timer <= 0) finishCurrent(); return; }
+  }
+  if (level.turbo) {
+    energy -= dt * Math.min(0.2, 0.035 + count * 0.0012);
+    if (energy <= 0) { energy = 0; return finale(false, 'SIN ENERGÍA', `Hiciste ${count} ${count === 1 ? 'instrucción' : 'instrucciones'} y terminaste ${programs} ${programs === 1 ? 'programa' : 'programas'}.`); }
+  }
+  if (!did) return;
+  warning = '';
+  const reg = REGS[selected], general = reg !== 'BP' && reg !== 'IP';
+  if (did === 'undo') {
+    if (reading === null) { m = clone(fetched); acted = false; acts = 0; }
+    reading = null;
+    sound(300, 0.08, 'triangle', 200, 0.08);
+  } else if (did === 'hint') {
+    if (level.turbo) warning = 'En Turbo no hay pistas.';
+    else if (!level.guide && hint(cur.addr) < 2) { shown.set(cur.addr, hint(cur.addr) + 1); if (hint(cur.addr) === 2) hinted = true; sound(880, 0.12, 'triangle', 990, 0.08); }
+  } else if (did === 'cut') {
+    if (level.w === 6) return cut();
+  } else if (did === 'left' || did === 'right') {
+    reading = null;
+    selected = (selected + (did === 'left' ? REGS.length - 1 : 1)) % REGS.length;
+    sound(480 + selected * 40, 0.04, 'triangle', undefined, 0.06);
+  } else if (reading !== null) {
+    if (did === 'up') reading = Math.max(0, reading - 1);
+    if (did === 'down') reading = Math.min(cap() - 1, reading + 1);
+    if (did === 'use' || did === 'store') { const index = reading; reading = null; gesture(did === 'use' ? 'read' : 'store', reg, index); }
+    if (did === 'done') warning = touch ? 'Primero tocá una celda, o cancelá con Deshacer.' : 'Primero leé (Espacio) o escribí (E) la celda, o cancelá con Retroceso.';
+  } else if (did === 'up' || did === 'down') {
+    gesture(shifted ? did : did === 'up' ? 'pop' : 'push', shifted ? undefined : reg);
+    if (phase !== 'wait') return;
+  } else if (did === 'use' && reg === 'BP') gesture('flag', 'BP');
+  else if (did === 'use' || did === 'store') {
+    if (general) { reading = Math.max(0, depth(m) - 1); pending = did === 'use' ? 'read' : 'store'; cursorY = cellY(reading); }
+    else warning = did === 'use' ? 'IP no se carga leyendo una celda: solo desapilando.' : `${reg} no se escribe en una celda: se apila.`;
+  } else if (did === 'done') {
+    if (acted || confirmed) { finishCurrent(); return; }
+    confirmed = true;
+    warning = `No hiciste nada en esta instrucción. ${touch ? 'Listo' : 'Enter'} otra vez para seguir igual.`;
+  }
+  // gesture() already drew; a redraw would cut the flash short.
+  if (warning || !['up', 'down', 'use', 'store'].includes(did) || reading !== null) showPanels();
+}
+
+function draw(dt) {
+  document.body.dataset.state = state === 'help' ? (_helpFrom === 'play' ? 'title' : _helpFrom) : state;
+  clock += dt;
+  if (state === 'help') paintClip(dt);
+  const g = ctx, d = depth(m), lost = phase === 'ending' ? !ending.won : phase === 'point' && moment === film.length - 1, edge = cx + HALF + 12;
+  g.setTransform(1, 0, 0, 1, Math.round((Math.random() - 0.5) * shake * 10), Math.round((Math.random() - 0.5) * shake * 10));
+  // Deep shafts scroll to keep SP, or the cell being read, in view.
+  const focus = clamp(((touch ? d : reading ?? d) - 4) * ROW, 0, (cap() - 6) * ROW), floor = top0 + cap() * ROW + 16;
+  camY = Math.abs(camY - focus) < 0.4 ? focus : damp(camY, focus, 7, dt);
+  g.translate(0, -Math.round(camY));
+  g.drawImage(wallArt, 0, 0);
+
+  // Blinking lights on the cabinets.
+  for (const side of [-1, 1]) for (let i = 0; i < 5; i++) if (Math.sin(clock * (2 + i * 0.7) + i * 9 + side) > 0) px(g, cx + side * 118 - 12 + i * 4, floor - 26, 2, 1, i % 2 ? PALETTE.green : PALETTE.yellow);
+
+  m.mem.forEach((cell, i) => {
+    const y = cellY(i) + 1, x = cx - HALF;
+    view[i].x = damp(view[i].x, 0, 16, dt);
+    if (i < d) paintBlock(g, x + view[i].x, y, cell); else paintGhost(g, x, y, cell);
+    label(g, hex(cellAddr(i)), cx - HALF - 34, y + 4, i === d - 1 ? PALETTE.accent : mix(PLATE, PALETTE.foreground, dark ? 0.65 : 0.85));
+  });
+
+  platformY = damp(platformY, cellY(d), 18, dt);
+  if (Math.abs(platformY - cellY(d)) < 0.3) platformY = cellY(d);
+  const sp = Math.round(platformY);
+  px(g, cx - HALF - 9, sp - 1, BLOCK_W + 18, 5, INK); px(g, cx - HALF - 8, sp, BLOCK_W + 16, 3, PALETTE.accent); px(g, cx - HALF - 8, sp, BLOCK_W + 16, 1, mix(PALETTE.accent, '#ffffff', 0.45));
+  label(g, 'SP', edge + 1, sp + 1, PALETTE.accent);
+  paintRobot(g, cx - 17, sp + 4, lost ? 'dead' : phase === 'ending' ? 'happy' : reading !== null ? 'reading' : d >= cap() - 1 || level.turbo && energy < 0.3 ? 'scared' : 'calm');
+
+  // The BP flag, and how far each cell is from it.
+  const b = (TOP - m.BP) / 2, planted = b >= 0 && b <= cap();
+  if (planted) {
+    flagY = damp(flagY, cellY(b - 1), 18, dt);
+    const x = edge - 3, y = Math.round(flagY) + 1, wave = Math.floor(clock * 5) % 2;
+    px(g, x, y, 2, 15, INK); px(g, x, y, 1, 15, METAL);
+    for (let i = 0; i < 9; i++) px(g, x + 2, y + i + (i > 4 ? 0 : wave), 9 - Math.abs(i - 4) * 2, 1, i < 2 ? mix(PALETTE.magenta, '#ffffff', 0.35) : PALETTE.magenta);
+    for (let i = 0; i < cap(); i++) {
+      const off = cellAddr(i) - m.BP;
+      if (off === 0) label(g, 'BP', edge + 12, cellY(i) + 5, PALETTE.magenta);
+      else if (hasLocals && off < 0 && off > -6) label(g, `BP${off}`, edge + 1, cellY(i) + 5 + (i === d ? 8 : 0), PALETTE.magenta);
+      else if (off > 0 && off < 10 && !level.noOffsets) label(g, `BP+${off}`, edge + 1, cellY(i) + 5, PALETTE.magenta);
+    }
+  } else flagY = cellY(0);
+
+  if (reading !== null) {
+    cursorY = damp(cursorY, cellY(reading), 24, dt);
+    const y = Math.round(cursorY), grow = Math.floor(clock * 4) % 2, x0 = cx - HALF - 2 - grow, x1 = cx + HALF + 1 + grow;
+    for (const [x, dir] of [[x0, 1], [x1, -1]]) for (const yy of [y - grow, y + 17 + grow]) px(g, dir > 0 ? x : x - 9, yy - 0, 10, 1, PALETTE.yellow), px(g, dir > 0 ? x : x - 9, yy + (yy > y ? 1 : -1), 10, 1, INK);
+    for (const x of [x0, x1]) px(g, x, y, 1, 17, PALETTE.yellow);
+  }
+  for (const flyer of flyers) { flyer.life -= dt; flyer.x += dt * 420; paintBlock(g, flyer.x, flyer.y, flyer.cell); }
+  flyers = flyers.filter(flyer => flyer.life > 0);
+
+  // The data pool, with a stepped wave on top.
+  alarm = Math.max(0, alarm - dt * 0.6);
+  const pool = floor + 4, left = cx - 78, roll = Math.floor(clock * 7) % 216;
+  for (let x = 0; x < 156; x += 4) {
+    const lift = Math.round(Math.sin(clock * 2.2 + x * 0.09) * 1.4 + (alarm ? Math.sin(clock * 14 + x * 0.3) * 3 * alarm : 0));
+    g.drawImage(lavaArt, (x + roll) % 216, 0, 4, 48, left + x, pool + lift, 4, 48);
+    px(g, left + x, pool + lift, 4, 1, mix(PALETTE.yellow, '#ffffff', 0.3)); px(g, left + x, pool + lift + 1, 4, 1, PALETTE.orange);
+  }
+  const bottom = H + (cap() - 6) * ROW;
+  if (bottom > pool + 46) px(g, left, pool + 46, 156, bottom - pool - 46, mix(HOT, PALETTE.background, dark ? 0.3 : 0.1));
+  for (const x of [left - 4, left + 156]) { px(g, x, pool - 5, 4, bottom - pool + 5, INK); px(g, x + 1, pool - 4, 2, bottom - pool + 4, METAL); }
+
+  for (const s of sparks) {
+    s.life -= dt;
+    if (s.life <= 0) {
+      if (s.ember) Object.assign(s, { life: 1 + Math.random() * 3, x: cx + (Math.random() - 0.5) * 140, y: pool, vx: 0, vy: -6 - Math.random() * 14, tone: PALETTE.orange });
+      continue;
+    }
+    if (!s.ember) s.vy += 160 * dt;
+    s.x += s.vx * dt; s.y += s.vy * dt;
+    px(g, s.x, s.y, s.ember ? 1 : 2, s.ember ? 1 : 2, s.tone);
+  }
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  if (level.turbo) { const bar = $('energy').firstElementChild; bar.style.width = `${energy * 100}%`; bar.classList.toggle('low', energy < 0.3); }
+  if (lost && alarm > 0.3) dither(g, 0, 0, W, H, HOT, () => (alarm - 0.3) * 0.5);
+}
+
+// =============================================================================
+// THE FRAME, PART TWO: screens, rounds and the loop. Keep it.
+// =============================================================================
+$('best').textContent = best === null ? '—' : formatScore(best);
+
+function show(next) {
+  state = next;
+  for (const id of ['title', 'paused', 'over', 'help']) $(id).classList.toggle('show', id === next || (id === 'over' && next === 'won'));
+}
+
+function startRound() {
+  if (state === 'title' && !tutored()) { _helpFrom = 'play'; showClip(0); return show('help'); }
+  reset();
+  _stepPressed.clear();               // the key that started the round is not its first move
+  _stepClicks.clear();
+  show('playing');
+  sound(440, 0.12, 'square', 880);
+}
+
+function endRound(won, { title, detail } = {}) {
+  if (state !== 'playing') return;
+  // A first round that scored nothing sets no best worth cheering.
+  const isBest = BEST_IS === 'lower' ? won && (best === null || score < best) : score > (best ?? 0);
+  if (isBest) { best = score; saved.set('best', best); $('best').textContent = formatScore(best); }
+  $('over-title').textContent = title ?? (won ? 'YOU WIN' : 'GAME OVER');
+  $('over-detail').textContent = detail ?? `Score ${formatScore(score)}`;
+  $('over-best').textContent = isBest ? '¡Nuevo récord!' : '';
+  show(won ? 'won' : 'over');
+}
+
+$('more').hidden = location.protocol === 'file:';   // the other games are next door only on the web
+for (const line of document.querySelectorAll('.leave')) line.hidden = history.length <= 1 || launchParam('palette') === null;   // on the web there is no Game Vibes to go back to
+
+// The loop: keys → fixed-step simulation → draw → render. Game rules never run in draw.
+const STEP = 1 / 120;
+let _last = performance.now();
+let _accumulator = 0;
+
+function frame() {
+  const now = performance.now(), dt = Math.min((now - _last) / 1000, 0.1);
+  _last = now;       // a hidden window must not leap ahead
+
+  if (wasPressed('mute')) { _muted = !_muted; saved.set('muted', _muted); }
+  if (state === 'help') {
+    if (helpInput()) closeHelp();
+  } else if (wasPressed('help') && state !== 'playing') {
+    _helpFrom = state;
+    showClip(0);
+    show('help');
+  } else if ((state === 'title' || state === 'over' || state === 'won') && wasPressed('pause') && history.length > 1) {
+    history.back();                                      // back to Game Vibes, which opened the game
+  } else if (state === 'title' || state === 'over' || state === 'won') {
+    const kept = typeof screenInput === 'function' && [..._pressed].some(key => screenInput(key));
+    if (!kept && (wasPressed('action') || wasClicked(0))) startRound();
+  } else if (state === 'paused') {
+    if (_pressed.has('l')) toTitle();
+    else if (wasPressed('pause')) show('playing');
+    else if (wasPressed('leave') && history.length > 1) history.back();   // back to Game Vibes, mid-round
+  } else if (wasPressed('pause')) {
+    show('paused');
+  } else {
+    _accumulator += dt;
+    for (let steps = 0; _accumulator >= STEP && steps < 12 && state === 'playing'; steps++) {
+      _inStep = true;
+      update(STEP);
+      _inStep = false;
+      _stepPressed.clear();
+      _stepClicks.clear();
+      _accumulator -= STEP;
+    }
+  }
+  if (state !== 'playing') { _accumulator = 0; _stepPressed.clear(); _stepClicks.clear(); }
+  _pressed.clear();
+  _clicks.clear();
+
+  if (typeof draw === 'function') draw(dt, _accumulator / STEP);
+  $('score').textContent = formatScore(score);
+  shake = Math.max(0, shake - dt);
+  requestAnimationFrame(frame);
+}
+
+build();
+if (typeof resized === 'function') resized();
+choose(at);
+reset();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

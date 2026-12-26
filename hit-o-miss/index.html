@@ -1,0 +1,1242 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>¿Hit o miss?</title>
+<meta name="description" content="Sos la caché: cortá direcciones y elegí qué caja sacar">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<meta property="og:title" content="¿Hit o miss?">
+<meta property="og:description" content="Sos la caché: cortá direcciones y elegí qué caja sacar">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--background); color: var(--foreground); font-family: ui-monospace, "JetBrainsMono Nerd Font", monospace; }
+  body { touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
+  #art { position: fixed; left: 0; top: 0; image-rendering: pixelated; touch-action: none; }
+  .key { color: var(--accent); } .bad { color: var(--red); } .good { color: var(--green); }
+  .dim { color: color-mix(in srgb, var(--foreground) 65%, var(--background)); }
+  .touch .kbd { display: none !important; }
+  button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulation; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+  /* The turn: a bar on top, the canvas scene in #stage, and what to do now at the bottom. */
+  #ui { position: fixed; inset: 0; display: flex; flex-direction: column; box-sizing: border-box; pointer-events: none;
+    padding: max(6px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); }
+  #ui > * { pointer-events: auto; } #ui > #stage { flex: 1; min-height: 0; pointer-events: none; }
+  body[data-state=title] #ui { visibility: hidden; }
+  #hud { display: flex; align-items: center; gap: 8px; font-size: clamp(12px, 1.25vw, 18px); }
+  #hud > * { padding: 4px 10px; background: var(--background); border: 3px solid var(--ink); white-space: nowrap; }
+  #level-name { overflow: hidden; text-overflow: ellipsis; } #policy { color: var(--accent); } #clock { margin-left: auto; font-weight: bold; }
+  #bar { display: flex; gap: 10px; align-items: stretch; width: min(1200px, 100%); margin: 0 auto; }
+  #tip { flex: 1; height: 66px; box-sizing: border-box; overflow: auto; display: grid; align-content: safe center; padding: 4px 16px; font-size: clamp(13px, 1.25vw, 18px); line-height: 1.4; background: var(--background); border: 4px solid var(--ink); }
+  #tip.bad { border-color: var(--red); color: var(--foreground); }
+  #pad { display: flex; gap: 8px; align-items: stretch; min-height: 52px; }
+  #pad button { min-width: 92px; min-height: 52px; padding: 0 16px; font-weight: bold; font-size: clamp(14px, 1.3vw, 19px); background: var(--background); border: 4px solid var(--ink); box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--foreground) 45%, var(--background)); }
+  #pad button.ok { background: var(--accent); color: var(--ink); } #pad button.miss { background: #c8402f; color: #fff4d6; }
+  #pad button.sel { background: var(--accent); color: var(--ink); } #pad button:active { transform: translateY(2px); }
+  #pad .hint { min-width: 60px; font-weight: normal; } #pad small { display: block; font-size: 11px; font-weight: normal; }
+  @media (max-aspect-ratio: 1/1) { #bar { flex-direction: column; gap: 6px; } #tip { flex: none; height: 86px; padding: 4px 10px; font-size: 13px; line-height: 1.35; } #pad button { flex: 1; min-width: 0; padding: 0 6px; } #pad .hint { flex: .5; } #hud > * { padding: 4px 7px; } }
+  @media (max-height: 420px) { #title header p { display: none; } #title header { justify-content: space-between; } #tip { height: 52px; padding: 2px 10px; font-size: 12px; line-height: 1.3; } #pad, #pad button { min-height: 44px; } #pad button { min-width: 64px; padding: 0 10px; } }
+
+  .screen { position: fixed; inset: 0; z-index: 2; display: none; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; text-align: center; background: color-mix(in srgb, var(--ink) 60%, transparent); }
+  .screen.show { display: grid; }
+  .screen > div { max-width: min(820px, 96vw); max-height: 100%; overflow: auto; box-sizing: border-box; padding: 24px 36px; background: var(--background); border: 4px solid var(--ink); box-shadow: inset 0 0 0 3px color-mix(in srgb, var(--foreground) 45%, var(--background)); }
+  .screen h1 { margin: 0 0 12px; font-size: clamp(24px, 4vw, 42px); color: var(--accent); } .screen p { margin: 8px 0; font-size: clamp(14px, 1.4vw, 18px); line-height: 1.45; }
+  .option { background: none; padding: 9px 16px; margin: 3px; border: 3px solid color-mix(in srgb, var(--foreground) 35%, transparent); } a.option { display: inline-block; color: inherit; text-decoration: none; } #more[hidden] { display: none; } .option:hover { border-color: var(--accent); }
+  .screen table { margin: 10px auto; border-spacing: 14px 5px; font-size: clamp(13px, 1.3vw, 17px); text-align: left; } td { vertical-align: top; }
+  #bill { font-size: clamp(14px, 1.5vw, 19px); line-height: 1.7; } #bill b { color: var(--accent); }
+  .star { width: 1em; height: 1em; fill: color-mix(in srgb, var(--foreground) 22%, var(--background)); vertical-align: -.1em; } .star.on { fill: var(--yellow); }
+  #over-best { font-size: 28px !important; } #over-best small { display: block; font-size: 14px; }
+
+  #title > div { display: flex; flex-direction: column; width: min(1080px, 97vw); max-width: none; max-height: 98%; padding: 20px 24px 14px; overflow: hidden; text-align: left; }
+  #title header { display: flex; align-items: center; gap: 22px; } #title header p { flex: 1; margin: 0; font-size: 15px; line-height: 1.35; }
+  #logo { width: min(234px, 52vw); image-rendering: pixelated; }
+  #levels { min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 16px; padding: 3px 3px 12px; }
+  .world { min-width: 0; padding: 10px 12px 12px; border: 3px solid color-mix(in srgb, var(--foreground) 22%, var(--background)); background: color-mix(in srgb, var(--foreground) 6%, var(--background)); } .world.here { border-color: var(--accent); }
+  .world h2 { display: flex; gap: 10px; align-items: center; margin: 0; font-size: 18px; } .world h2 i { padding: 1px 7px; font-style: normal; background: var(--accent); color: var(--ink); } .world h2 small { margin-left: auto; font-size: 13px; font-weight: normal; }
+  .world p { margin: 5px 0 9px; font-size: 13px; } .world > div { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+  .world button { min-height: 48px; padding: 2px 0; font-weight: bold; font-size: 17px; background: var(--background); border: 3px solid color-mix(in srgb, var(--foreground) 30%, var(--background)); } .world button span { display: block; font-size: 11px; }
+  .world button.sel, .world button:hover { border-color: var(--accent); }
+  #title footer { display: flex; justify-content: space-between; padding-top: 10px; }
+  @media (max-width: 700px) { #title header .option { padding: 10px 8px; font-size: 12px; } }
+  @media (max-width: 700px) { #levels { grid-template-columns: minmax(0, 1fr); } #title header { flex-wrap: wrap; justify-content: space-between; gap: 8px; } #title header p { order: 3; flex: 1 0 100%; } #title > div { padding: 14px 12px 6px; } .screen > div { padding: 16px 14px; } }
+  #lesson > div { width: min(760px, 96vw); padding: 20px 28px; } #lesson h1 { font-size: clamp(20px, 3vw, 32px); }
+  #lesson-art { width: min(660px, 100%, calc((100dvh - 330px) * 2.75)); min-width: 220px; box-sizing: border-box; image-rendering: pixelated; border: 4px solid var(--ink); }
+  #lesson-keys [data-key=Space] { background: var(--accent); color: var(--ink); font-weight: bold; } #lesson-keys [data-key=Space] .key { color: var(--ink); }
+  #lesson-text { text-align: left; min-height: 6em; } #lesson-text b { color: var(--accent); }
+  #lesson-formula { padding: 8px 12px; color: var(--ink); background: var(--accent); font-weight: bold; } #lesson-formula[hidden] { display: none; }
+  @media (max-width: 700px) { #lesson > div { padding: 12px; } #lesson-text { min-height: 9em; } }
+  @media (max-height: 420px) { #lesson > div { width: 96vw; max-width: none; padding: 8px 14px; display: grid; grid: auto auto 1fr auto / 240px 1fr; gap: 0 14px; } #lesson h1, #lesson-keys { grid-column: 1 / -1; font-size: 20px; margin: 2px 0; } #lesson-keys { font-size: 14px !important; } #lesson-art { width: 232px; grid-row: 2 / 4; } #lesson-text { min-height: 0; font-size: 13px; margin: 2px 0; } #lesson-formula { grid-column: 2; font-size: 12px; padding: 4px 8px; margin: 2px 0; align-self: start; } }
+</style>
+</head>
+<body>
+<canvas id="art"></canvas>
+<div id="ui">
+  <div id="hud"><button id="menu" data-key="Escape" aria-label="Pausa">II</button><span id="level-name"></span><span id="policy"></span><span id="clock"></span></div>
+  <div id="stage"></div>
+  <div id="bar"><div id="tip" aria-live="polite"></div><div id="pad"></div></div>
+</div>
+
+<div id="title" class="screen show"><div>
+  <header>
+    <canvas id="logo" width="78" height="13" role="img" aria-label="¿Hit o miss?"></canvas>
+    <p>Sos el controlador de la caché. La CPU pide direcciones y vos encontrás la caja, o la mandás a buscar a la RAM.</p>
+    <span><button class="option" data-key="t"><span class="key kbd">T</span> <span id="which">Tutorial</span></button><button class="option" data-key="?"><span class="key kbd">?</span> Ayuda</button><a class="option" id="more" href="../">Más juegos</a></span>
+  </header>
+  <div id="levels"></div>
+  <footer class="kbd"><span id="chosen"></span><span class="dim"><span class="key">← → ↑ ↓</span> elegir · <span class="key">Espacio</span> empezar</span></footer>
+</div></div>
+
+<div id="paused" class="screen"><div>
+  <h1>PAUSA</h1>
+  <p><button class="option" data-key="Escape"><span class="key kbd">Esc</span> Seguir</button></p>
+  <p><button class="option" data-key="l"><span class="key kbd">L</span> Niveles</button></p>
+  <p><button class="option" data-key="c"><span class="key kbd">C</span> Repasar cómo se juega este nivel</button></p>
+  <p><button class="option" data-key="?"><span class="key kbd">?</span> Ayuda</button></p>
+  <p class="leave"><button class="option" data-key="q"><span class="key kbd">Q</span> Volver a Game Vibes</button></p>
+</div></div>
+
+<div id="over" class="screen"><div>
+  <h1 id="over-title"></h1>
+  <p id="over-detail"></p>
+  <div id="bill"></div>
+  <p id="over-best"></p>
+  <p id="over-keys"></p>
+</div></div>
+
+<div id="help" class="screen"><div>
+  <h1>CÓMO SE JUEGA</h1>
+  <table>
+    <tr><td class="key">Cortar</td><td>Arrastrá las tijeras para partir la dirección en tag, línea o conjunto, y byte.</td></tr>
+    <tr><td class="key">Buscar</td><td>¿Hay una caja con ese tag en su lugar? Tocala. ¿No está? <b>MISS</b>.</td></tr>
+    <tr><td class="key">Desalojar</td><td>Si no hay lugar, tocá la caja que se va según la política: FIFO, la que entró primero; LRU, la que lleva más tiempo sin usarse; LFU, la menos usada; Random, la que diga el dado.</td></tr>
+    <tr><td class="key">Tiempo</td><td>Un hit tarda 1 ns. Un miss suma 100 ns más. Cada error cuesta 50 ns y al cuarto la CPU se va.</td></tr>
+  </table>
+  <table class="kbd">
+    <tr><td class="key">← →</td><td>Mover la tijera, la caja elegida o la opción</td></tr>
+    <tr><td class="key">↑ ↓</td><td>Cambiar de tijera o de estante; en Saboteador, prender o apagar el bit</td></tr>
+    <tr><td class="key">Espacio</td><td>Cortar, elegir, seguir</td></tr>
+    <tr><td class="key">X · H</td><td>Miss · pista (cuesta una estrella)</td></tr>
+    <tr><td class="key">Esc · M</td><td>Pausa · sonido</td></tr>
+  </table>
+  <p><button class="option" data-key="Escape">Cerrar</button></p>
+</div></div>
+
+<div id="lesson" class="screen"><div>
+  <h1 id="lesson-title"></h1>
+  <canvas id="lesson-art" width="220" height="80" aria-hidden="true"></canvas>
+  <p id="lesson-text"></p>
+  <p id="lesson-formula"></p>
+  <p id="lesson-keys"></p>
+  <span id="lesson-count" class="dim"></span>
+</div></div>
+
+<!-- ASSETS -->
+<script>
+// Generado por assets-videogames/hit-o-miss: no editar a mano.
+const ASSETS = {"clienta":{"w":32,"h":40,"src":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAAB4CAMAAAB1ngQsAAAAM1BMVEUAAAAcEiBDJit0QC+oZTrZmlv0z5T/9NYgOC8/azWCoDzJz17IQC/wfzL/wEovXXyGxcimx4yFAAAAAXRSTlMAQObYZgAAAkhJREFUeNrtmM2SgzAMg9GFsDss6fs/7Q4QCHFslB8OPeBpy0GqBSk033gYjgLStyyqjyOu72pdGlCpT1mhRh8w/YqSDW51ANOPqAnxLKk+juP0syypYTxXiunBIBNkA1s/T9E5586DcgmmfhoAdx7UBsB5yNdANsgvIW2grEFzg+6f8aH7YKt5rZufUdX7G/Svwfqw5IahQu9/nNezFFWnbx5/1KSoXN8Nn89mQKseDN6jUT8NmYPph2HZDJPZgOkhIY8o1Q+DdDA9N4A0sPTjGkUE0YHZ+zlNmC77H9X/QhkGpg+YQyWGeLcxfTMsS24o1WPCtmsjfJbrqWEnifQeIXp/g/hncRpQpV+DEI+1en+D4Vha/Q+vRL/nQFaMA1kA40AWwDmQgibjxNsAvnneB3AOLAeMNtBkCY+BJr0Et73CQVkDO6CQlc2Ax9YgQNiOYa2c6Jyb7fvACqjgRDXAOMUK0NQ5MO6eJMB42tLt+TZA5cCUIFhAxoHICGTvedV1TAocaGJY1A3MYhgXdcKBGCp1wYHNeqSwRt0yML27gcKBqNB1DqzQdQ4s1k0OLNVfTnw58eXEr+NEXL6OJk7E0ULMymiAGPcBgsJYQO08MQug40AeUDpPtAJKObG5QTfuPzmQpKgbP3VWruJE5VnRA8rmiWQgyeaFfCDJ5oWSE82B5DfNE1GnZ/NCY97H9Ou4Tx3Xrfo42vph8MIgdO9JAy8vMuXEXb6ZJ2a3wsuJ38iJ6OLEHLIqObEX82xKK21gc1ohJ6b1DxCjmi/ZXc7iAAAAAElFTkSuQmCC"},"montacargas":{"w":34,"h":26,"src":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEQAAAAaCAMAAAA5SQoHAAAAM1BMVEUAAAAcEiBDJit0QC+oZTrZmlv0z5T/9NYgOC8/azWCoDzJz17IQC/wfzL/wEovXXyGxcimx4yFAAAAAXRSTlMAQObYZgAAALdJREFUeNq91dkOgyAURVF2SPClSv//axvhSkEmb0p6nogsjxNBY2LATPJAWMuvIhKKqEUgvIqgFetKDBYvwerF0hLvXQjdkoFI18ExLhmIjLhpiftPiby1QUlXxFVQktuanItAtjpoRCBHkf0MGrGyZL/SLRmJpY8DCQKtkoEQEj5aElCXdITsUieBbRMjQyqRWort7X2FVmoRy7/D/E7INtD84CNR/hTuJ+qFTFRDnQgTjeFUfADmkxezef27NwAAAABJRU5ErkJggg=="},"tijera":{"w":13,"h":17,"src":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABoAAAARCAMAAAD0U0w/AAAAM1BMVEUAAAAcEiBDJit0QC+oZTrZmlv0z5T/9NYgOC8/azWCoDzJz17IQC/wfzL/wEovXXyGxcimx4yFAAAAAXRSTlMAQObYZgAAAF5JREFUeNp9jlEOgCAMQ9uv/Sxk9z+tQVFaUQhp9vLYGACSuPMFmcmRK2SONOhqXoNd1+avvk4QLK7QOVhSY5IpB4BtAqOZqlAnisUwslrcv9IR16uHbTolz0IW/D4H5pIFxk8CdUoAAAAASUVORK5CYII="},"deposito-alto":{"w":92,"h":146,"src":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAFwAAACSCAMAAAD/012uAAAAM1BMVEUAAAAcEiBDJit0QC+oZTrZmlv0z5T/9NYgOC8/azWCoDzJz17IQC/wfzL/wEovXXyGxcimx4yFAAAAAXRSTlMAQObYZgAAAwRJREFUeNrtmtmSozAMRVGA5KXT5v+/dsrQBNvasCO5JzPoJUvBqWvFsTYGWEK4RYPbj9m8idjhtsONLYUb637BwUc57MrNdUM/n5tvmJ7KbR2/hAAddovDRu/lc/uN3ke5wx+019lCKJgLq12A6PNps3leX8axyedcJCLhVpHIRPkGn0qj4K2RaNwsUqJRyu+5VUQiBAcE3zbN/b6+HEvbVypEohPKS3h6h+xzEzgXif525XwkclAOdsqlSDQ+Ho9HDo/fZPD4RQpfbznlcyM4GYkcdwucgMMJOIpEzwXC08EidnguwQcewnP4WkL4crCIHa6a6KqJPGqieaazMJOaaMpPBCWXkWsiLpMp4G01UX6W1SsXa6JT8Naa6F3lYk10Ag4TzjGJSERcdUb5iIMMH4nSq96BA5XlWsHJvMUGDnQ6Z6n8qIkM4cAlRRk8y5OONCmD49v4jOt9uFATuewWOAGHGjjsGZdjUvS5GdfVnfsnu3OVLYm67lxZ8Jh250q46W5h4C8p2G0V3TlNef3KkkhE3pxIqf9NBOWlGxqV03Dtc5lmiTVRLVwp/PNI9B5cqYkclLNwaIJzNVFP5epKlGZLHonKHpP2WWlwFWdLHRwQXIpEv+lzDc5Fok/OuMAn44Is47JNAfzzlqs7d3XniIHmbPnEgt7uEgd/yLI8Rm8aiWMFerS7noto5ki1u8Q5Ee1mHl5mquKcCElJ4YDbXemJH72quqVGeRUc7ZM6OPRRDjz8WEAbHHyUg+YW1D5v+0HR4A8rj5e84NlYsJwLvuDAw/MN0wL/lX2ONnoL/JoqKj2u69m5/7M7J6crfE2kzwr3lGX7a3I1KDUnWu9Qn3ui4HJ3roTnUvBwMYNr3TlZ+XGoVSgHxi2lFBGu10QOyo9IlMKxFAF+piZyUs7CEyk6XKyJPHcLIHgmRYMrNVFPnxdSUjgguBqJ1iSHV76lQMn8r055CsePAAjwE5Go49lCPgJAwpVI9Lk9rsnRhtHRPhj+HW17/239fnBkr3Av9vgHpdjspKf9e30AAAAASUVORK5CYII="},"deposito-bajo":{"w":190,"h":56,"src":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAL4AAAA4CAMAAAB0Q7JqAAAAM1BMVEUAAAAcEiBDJit0QC+oZTrZmlv0z5T/9NYgOC8/azWCoDzJz17IQC/wfzL/wEovXXyGxcimx4yFAAAAAXRSTlMAQObYZgAAArJJREFUeNrtmd2SgjAMhQlFudEt7/+0O4Da/LYFDGudzY11t40fh0xLDh1MMfZzQP+INw7W3B6Z19zQ9U98j3DP3fkr5JI54YOjQt65O3+Fnn+5iKjLY6wixXNC7Q+PuFzWzxDqktBlr1USP130lcYe7effmmJ8Qg8WfjGhig9Z9dfbdL0uH8OwR/kQQljw50HwVx9fNMPfU/d1+GL5wEPDB7bz8GJ5l/qwWf2wxmNZyKifdh6By78zQWpuQo36QuoBBD4IfHgWD9Ti45yZ+sSXWIMfpNb16sd69XX8JLnBgfHh4/BFxebw/dSHXfi43M/HB7zzeKkPjurDkeKhW83Z6gOr/XEcR4zPvof5e0795f+UYxxHij/PYfj6spHir+v02odd+OKIPRVfdFtN7zxb8fUjlh2WFfiwC590W/cJ4t0r3HN39yk6/oR37u42xXjzCvfcRrf1poHaS7xpcHav6+nzOCrkZCJ9j8/jqpCTiYS7rQ2hWUaetS88G/PUxUjm1aMj8HWAZxU6qDR/AAAFPzEV3RcN/4D6lnNYtJxwt8XxpWFGbReCb4uX8PM3M2f+GPik28qrnx6iyuoTu2HutvLV3BfNH1N9sIpHM8xMfDaZPDHqb24Sj/DQko3zWqXiw5ba36K+iq/oaeNXGn6428L4xtO8ji8mK/h8TgEf8yqth/Zu65PUL+PXbJxIszK+8NsSvryZm/BB4CvvtrzUB0f10bstgU80K+ErfpsoHn6O7sWHfvOp21rta3v5Ax8Evuq3MXx5jh7Ep93WYgXZ6q9GEXKNMupjm8lQf57ywicm1IKPLDLFMVPVx/hyL8/gG34bwefnKMIHgQ8V+PBVO4+Kz/ZyFd/025D6Ys5RfNxtNW5TNY4/NB1daDr+8f8U/2eOdfzT3rhrmn7Bb5c+/AIKhr3FSZhddAAAAABJRU5ErkJggg=="},"pared":{"w":48,"h":32,"src":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAgCAMAAABjCgsuAAAAM1BMVEUAAAAcEiBDJit0QC+oZTrZmlv0z5T/9NYgOC8/azWCoDzJz17IQC/wfzL/wEovXXyGxcimx4yFAAAAAXRSTlMAQObYZgAAAJBJREFUeNqtlNEKQCEIQ+3N8/8/fCGCItgSrj354NiWuiD3G65ejSGaUOA40ePJhmSYNZJhoUfBTzyb8AD+M8waD8AzUBvckqsl4T1QG9zTNB5Ay+CuRQy1xj8Ht+WGWmPLQBbvAS8J74HsuQc8gOy5BzwAz0AxyJZcKQnvgWKQJVHJU/VL9ATZtYhRydOz/gAE5Sy8QgJspQAAAABJRU5ErkJggg=="}};
+</script>
+<!-- /ASSETS -->
+<script type="module">
+
+// =============================================================================
+// SETTINGS — change these.
+// NAME namespaces saved data.
+// =============================================================================
+const NAME = 'hit-o-miss';
+const PALETTE = {                         // its own colours, the ones of the sprites: the shop looks the same everywhere
+  mode: 'dark',
+  background: '#43262b', foreground: '#fff4d6', accent: '#ffc04a', muted: '#74402f',
+  red: '#ff7a5c', green: '#c9cf5e', yellow: '#ffc04a', blue: '#86c5c8', magenta: '#f07f32', cyan: '#86c5c8', orange: '#f07f32',
+};
+const BEST_IS = 'higher';                 // 'lower' for times and move counts: then only a won round can set it
+const formatScore = value => `${value} / ${LEVELS.length * 3}`;
+const KEY_REPEAT = false;                 // true: a held move key repeats, for cursors on boards and cards
+
+// =============================================================================
+// THE FRAME, PART ONE: what the game builds on: canvas, ctx, saved, FIXED_SEED, random, wasPressed,
+// wasClicked, sound, noise, score, best, state, shake, $. Names starting with _ are the frame's alone.
+// =============================================================================
+
+// #seed=1 replays the same round; #palette is how Game Vibes says it opened the game.
+function launchParam(name) {
+  return new URLSearchParams(location.hash.slice(1)).get(name);
+}
+
+for (const [key, value] of Object.entries(PALETTE)) document.documentElement.style.setProperty(`--${key}`, value);
+
+const $ = id => document.getElementById(id);
+
+// Saved data. Storage can fail or hold junk; the game must still run.
+const saved = {
+  get(key, fallback) { try { const v = JSON.parse(localStorage.getItem(`omarchy-game:${NAME}:${key}`)); return v ?? fallback; } catch { return fallback; } },
+  set(key, value) { try { localStorage.setItem(`omarchy-game:${NAME}:${key}`, JSON.stringify(value)); } catch {} },
+  remove(key) { try { localStorage.removeItem(`omarchy-game:${NAME}:${key}`); } catch {} },
+};
+
+// Seeded randomness, so #seed=1 plays the same round on every run.
+const FIXED_SEED = launchParam('seed') !== null;
+let _seed = Number(launchParam('seed') ?? Date.now()) >>> 0;
+function random() {
+  _seed = (_seed + 0x6d2b79f5) >>> 0;
+  let t = Math.imul(_seed ^ (_seed >>> 15), _seed | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
+// This game is 2D: one small canvas scaled up in whole pixels, with no three.js behind it.
+const canvas = $('art'), ctx = canvas.getContext('2d');
+addEventListener('resize', () => resized());
+
+// Keys. isHeld() is what is down now. wasPressed() is what went down since it was last asked: once per
+// frame for the screens, and once per simulation step inside update(), so a press is never lost or doubled.
+const ACTIONS = {
+  left: ['ArrowLeft', 'a'], right: ['ArrowRight', 'd'], up: ['ArrowUp', 'w'], down: ['ArrowDown', 's'],
+  action: ['Space', 'Enter'], miss: ['x'], hint: ['h'], pause: ['Escape', 'p'], leave: ['q'], mute: ['m'], help: ['/', '?'],
+};
+const keyBinding = event => {
+  const key = event.key.toLowerCase();
+  return /^[a-z/?]$/.test(key) ? key : event.code;
+};
+const _held = new Map(), _pressed = new Set(), _stepPressed = new Set();
+let _inStep = false;
+const isHeld = action => [..._held.values()].some(key => ACTIONS[action].includes(key));
+const wasPressed = action => ACTIONS[action].some(key => (_inStep ? _stepPressed : _pressed).has(key));
+addEventListener('keydown', event => {
+  const key = (event.repeat && _held.get(event.code)) || keyBinding(event);
+  if (Object.values(ACTIONS).flat().includes(key)) event.preventDefault();
+  const moving = ['left', 'right', 'up', 'down'].some(action => ACTIONS[action].includes(key));
+  if (!event.repeat || (KEY_REPEAT && moving)) { _pressed.add(key); _stepPressed.add(key); }
+  _held.set(event.code, key);
+  _unlockSound();
+});
+addEventListener('keyup', event => _held.delete(event.code));
+addEventListener('blur', () => _held.clear());
+
+// Touch: #touch in the address forces it, to try the phone layout on a computer.
+let touch = launchParam('touch') !== null || matchMedia('(pointer: coarse)').matches;
+document.documentElement.classList.toggle('touch', touch);
+addEventListener('touchstart', () => { if (!touch) { touch = true; document.documentElement.classList.add('touch'); resized(); } }, { passive: true });
+// A button is a key: it goes in through the same door, so the rules only know about keys.
+function tap(button) {
+  _unlockSound();
+  _pressed.add(button.dataset.key); _stepPressed.add(button.dataset.key);
+}
+document.addEventListener('click', event => {
+  _unlockSound();                                    // iOS only allows sound from a finished tap
+  const button = event.target.closest('[data-key]');
+  if (button) tap(button);
+});
+
+// Elsewhere the mouse only starts rounds and picks levels.
+const _clicks = new Set(), _stepClicks = new Set();
+const wasClicked = (button = 0) => (_inStep ? _stepClicks : _clicks).has(button);
+canvas.addEventListener('contextmenu', event => event.preventDefault());
+document.addEventListener('mousedown', event => { if (event.target.closest('button')) event.preventDefault(); });  // a clicked button must not keep focus for Space
+
+// Sound, synthesized so the game stays one file. Browsers allow it only after a key press or click.
+let _audio = null, _muted = saved.get('muted', false);
+function _unlockSound() {
+  try { _audio ??= new AudioContext(); _audio.resume(); } catch {}
+}
+function sound(freq = 440, seconds = 0.1, type = 'square', slideTo = freq, volume = 0.15) {
+  if (_muted || _audio?.state !== 'running') return;
+  const t = _audio.currentTime, osc = _audio.createOscillator(), gain = _audio.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, t);
+  osc.frequency.exponentialRampToValueAtTime(Math.max(1, slideTo), t + seconds);
+  gain.gain.setValueAtTime(volume, t);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + seconds);
+  osc.connect(gain).connect(_audio.destination);
+  osc.start(t);
+  osc.stop(t + seconds);
+}
+// Noise for knocks, thuds, explosions and mechanical clicks: lower `tone` sounds duller.
+function noise(seconds = 0.15, volume = 0.2, tone = 2000) {
+  if (_muted || _audio?.state !== 'running') return;
+  const t = _audio.currentTime, buffer = _audio.createBuffer(1, Math.ceil(_audio.sampleRate * seconds), _audio.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  const source = _audio.createBufferSource(), filter = _audio.createBiquadFilter(), gain = _audio.createGain();
+  source.buffer = buffer;
+  filter.type = 'lowpass';
+  filter.frequency.value = tone;
+  gain.gain.setValueAtTime(volume, t);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + seconds);
+  source.connect(filter).connect(gain).connect(_audio.destination);
+  source.start(t);
+}
+
+let state = 'title', score = 0, best = saved.get('best', null), shake = 0;
+let _helpFrom = 'title';
+
+// =============================================================================
+// THE GAME
+// Everything between CORE and END CORE is pure: check.js runs it in Node.
+// =============================================================================
+// --- CORE ---
+const HIT = 1, PENALTY = 100, MISTAKE = 50, LIVES = 3;      // ns, and how many mistakes still fit in the target
+const X = list => list.split(' ').map(a => parseInt(a, 16));
+
+// Shapes: ways 1 is direct; ways equal to lines is fully associative (a single set).
+const shape = (bits, lines, ways, block) => {
+  const sets = lines / ways, b = Math.log2(block), s = Math.log2(sets);
+  return { bits, lines, ways, block, sets, b, s, t: bits - s - b, kind: ways === lines ? 'full' : ways === 1 ? 'direct' : 'sets' };
+};
+const cuts = g => g.s ? [g.t, g.t + g.s] : [g.t];           // where the scissors go, counted from the left
+const split = (g, addr) => { const n = Math.floor(addr / g.block); return { block: n, byte: addr % g.block, set: n % g.sets, tag: Math.floor(n / g.sets) }; };
+
+// cut: requests to cut by hand until it is mastered. byte: the same for picking the byte. aids: dust, counters and pointers.
+// auto: how many requests of each round play alone. preload: addresses already on the shelf. mark: a block, by address.
+const DIRECT = [8, 8, 1, 4], TWO = [8, 8, 2, 4];
+const LEVELS = [
+  { w: 1, name: 'Directa', guide: true, type: 'cut', items: [[8, 8, 1, 4, 0x36], [8, 4, 1, 4, 0xA7], [8, 16, 1, 4, 0xE9], [8, 8, 1, 2, 0x5C], [8, 4, 1, 8, 0xB2]] },
+  { w: 1, name: 'Por conjuntos', type: 'cut', items: [[8, 8, 2, 4, 0x36], [8, 8, 4, 4, 0x9D], [8, 16, 2, 4, 0xC5], [8, 16, 4, 2, 0x6B], [8, 8, 2, 8, 0xF4]] },
+  { w: 1, name: 'Los tres tipos', type: 'cut', items: [[10, 8, 8, 4, 0x2A7], [10, 32, 1, 4, 0x15E], [10, 32, 4, 8, 0x3C9], [10, 16, 16, 8, 0x0F3], [10, 16, 1, 8, 0x26D], [10, 32, 2, 4, 0x1B4]] },
+  { w: 1, name: 'Al revés', type: 'size', items: [[10, 8, 1, 4, 0x14D], [10, 8, 1, 8, 0x2F1], [10, 16, 2, 4, 0x07A], [10, 32, 4, 4, 0x3A6], [10, 8, 8, 4, 0x1D8]] },
+  { w: 2, name: 'Primer turno', guide: true, type: 'run', g: DIRECT, cut: 2, byte: 2, seq: X('36 37 34 08 0B 52 36 50'),
+    why: 'Un miss trae el bloque entero. Por eso 0x37 y 0x34, que son vecinos de 0x36, ya estaban.' },
+  { w: 2, name: 'De a uno, de a cuatro', type: 'run', g: DIRECT, seq: X('40 41 42 43 44 45 46 47 80 84 88 8C'),
+    why: 'De a un byte: 2 misses en 8 pedidos. De a cuatro, cada pedido cae en otro bloque: 4 misses en 4.' },
+  { w: 2, name: 'Choque', type: 'run', g: DIRECT, seq: X('14 34 14 35 28 29 14 2A 74 28'),
+    why: 'Los bloques de 0x14, 0x34 y 0x74 van todos a la línea 5 y se echan entre ellos, con la estantería casi vacía.' },
+  { w: 3, name: 'Dos lugares', guide: true, type: 'run', g: TWO, policies: ['FIFO'], cut: 2, aids: true, seq: X('14 34 15 57 28 14 2A 56 34'),
+    why: 'FIFO mira cuándo entró cada caja, no cuándo se usó: sacó la de 0x14 justo después de un hit.' },
+  { w: 3, name: 'Polvo', type: 'run', g: TWO, policies: ['LRU'], cut: 1, aids: true, seq: X('14 34 15 57 14 08 35 0B 55 36'),
+    why: 'LRU apuesta a la localidad temporal: lo que se usó hace poco se va a volver a usar.' },
+  { w: 3, name: 'Las más pedidas', type: 'run', g: [8, 8, 4, 4], policies: ['LFU'], cut: 1, aids: true, seq: X('10 20 11 30 40 21 32 50 04 10 60 05 22'),
+    why: 'Con LFU, una caja recién llegada tiene un solo uso y suele ser la primera en irse.' },
+  { w: 3, name: 'El dado', type: 'run', g: [8, 8, 8, 4], policies: ['Random'], cut: 1, aids: true, preload: X('10 24 38 4C 60 74 88 9C'), seq: X('26 B0 61 C4 9D D8 3A B1 EC'),
+    why: 'Completamente asociativa: cualquier caja va en cualquier lugar, así que hay que comparar todos los tags.' },
+  { w: 3, name: 'Tres víctimas', type: 'run', g: [8, 4, 4, 4], policies: ['FIFO', 'LRU', 'LFU'], auto: 7, names: { 4: 'A', 9: 'B', 14: 'C', 19: 'D', 24: 'E' }, seq: X('10 24 38 38 4C 10 24 60 10 4C'),
+    why: 'Los mismos pedidos con tres políticas: al llegar E, FIFO saca A, LRU saca C y LFU saca D.' },
+  { w: 3, name: 'De memoria', type: 'run', g: [8, 8, 4, 4], policies: ['LRU'], seq: X('10 20 30 40 10 30 50 24 40 20 25 10'),
+    why: 'Cuatro vías y nada de polvo: el orden de uso lo llevaste vos.' },
+  { w: 4, name: 'Saboteador', type: 'sab', g: TWO, policies: ['FIFO'], aids: true, preload: X('10 50 24 34 78 4C 9C'),
+    items: [{ ask: 'hit', from: 0 }, { ask: 'hit', mark: 0x24, from: 0 }, { ask: 'evict', mark: 0x10, from: 0x27 }, { ask: 'free', from: 0x27 }, { ask: 'evict', mark: 0x4C, from: 0x27 }] },
+];
+LEVELS.forEach((level, i) => { level.id = `${level.w === 4 ? 'S' : level.w}-${LEVELS.slice(0, i + 1).filter(l => l.w === level.w).length}`; });
+
+// The cache. Slot number = set × ways + way; an empty slot is null.
+const newCache = g => ({ g, now: 0, slots: Array(g.lines).fill(null) });
+const waysOf = (c, set) => Array.from({ length: c.g.ways }, (_, w) => set * c.g.ways + w);
+const find = (c, addr) => { const f = split(c.g, addr); return waysOf(c, f.set).find(i => c.slots[i]?.tag === f.tag) ?? -1; };
+const freeSlot = (c, set) => waysOf(c, set).find(i => !c.slots[i]) ?? -1;
+function victim(c, set, policy, die = 0) {
+  const own = waysOf(c, set), by = { FIFO: 'loaded', LRU: 'used', LFU: 'uses' }[policy];
+  if (own.length === 1) return own[0];
+  if (policy === 'Random') return own[die];
+  return own.reduce((a, b) => c.slots[b][by] < c.slots[a][by] ? b : a);
+}
+// Where this address ends up and who leaves, without touching anything.
+function outcome(c, addr, policy, die) {
+  const f = split(c.g, addr), at = find(c, addr);
+  if (at >= 0) return { hit: true, at, out: null };
+  const free = freeSlot(c, f.set), to = free >= 0 ? free : victim(c, f.set, policy, die);
+  return { hit: false, at: to, out: c.slots[to] };
+}
+function access(c, addr, policy, die) {
+  const r = outcome(c, addr, policy, die), f = split(c.g, addr);
+  c.now++;
+  if (!r.hit) c.slots[r.at] = { tag: f.tag, block: f.block, loaded: c.now, uses: 0 };
+  c.slots[r.at].used = c.now; c.slots[r.at].uses++;
+  return r;
+}
+const loaded = level => { const c = newCache(shape(...level.g)); for (const a of level.preload ?? []) access(c, a, level.policies?.[0]); return c; };
+
+// Every request of a turn. rand() gives 0..1.
+function plan(level, rand) {
+  const g = shape(...level.g), list = [];
+  for (const policy of level.policies ?? ['']) {
+    const c = loaded(level);
+    level.seq.forEach((addr, i) => { const die = Math.floor(rand() * g.ways); list.push({ addr, policy, die, fresh: i === 0, auto: i < (level.auto ?? 0), hit: access(c, addr, policy, die).hit }); });
+  }
+  return list;
+}
+const turnTime = list => list.reduce((ns, r) => ns + HIT + (r.hit ? 0 : PENALTY), 0);
+
+// Saboteur: null when the address does what was asked, or why it does not.
+function sabotage(c, item, addr, policy) {
+  const r = outcome(c, addr, policy), f = split(c.g, addr), mark = item.mark === undefined ? -1 : find(c, item.mark);
+  if (item.ask === 'hit') {
+    if (!r.hit) return `Miss: en el conjunto ${f.set} no hay ninguna caja con tag ${bin(f.tag, c.g.t)}.`;
+    return mark >= 0 && r.at !== mark ? `Es un hit, pero en otra caja: la del tag ${bin(f.tag, c.g.t)}.` : null;
+  }
+  if (r.hit) return `Esa caja ya está en la estantería: es un hit y no se mueve nada.`;
+  if (item.ask === 'free') return r.out ? `El conjunto ${f.set} está lleno: se fue la caja del tag ${bin(r.out.tag, c.g.t)}.` : null;
+  if (!r.out) return `En el conjunto ${f.set} había lugar: no se fue nadie.`;
+  return r.at !== mark ? `Se fue la caja del tag ${bin(r.out.tag, c.g.t)}, del conjunto ${f.set}. Esa no era.` : null;
+}
+const bin = (v, n) => n ? v.toString(2).padStart(n, '0') : '';
+const sizeOf = g => g.lines * g.block;
+// Wrong answers people really give: forgetting the ways, counting lines, doubling.
+const sizeOptions = g => [...new Set([sizeOf(g), g.sets * g.block, g.lines, sizeOf(g) * 2, sizeOf(g) / 2, sizeOf(g) * 4])].slice(0, 4).sort((a, b) => a - b);
+// --- END CORE ---
+
+const WORLDS = ['Tijeras', 'Directa', 'Asociativas', 'Saboteador'];
+const TOPICS = ['Partir una dirección en tag, línea o conjunto, y byte', 'Hit, miss y bloques que compiten por la misma línea', 'Varios lugares por caja: FIFO, LRU, LFU y Random', 'Al revés: vos armás la dirección que le arruina el turno'];
+const RULE = { FIFO: 'la que entró primero', LRU: 'la que lleva más tiempo sin usarse', LFU: 'la menos usada', Random: 'la que diga el dado' };
+const KIND = { direct: 'DIRECTA', sets: 'POR CONJUNTOS', full: 'COMPLETAMENTE ASOCIATIVA' };
+const stars = saved.get('stars', {});
+const total = () => Object.values(stars).reduce((sum, n) => sum + n, 0);
+const starsHtml = n => [0, 1, 2].map(i => `<svg class="star ${i < n ? 'on' : ''}" viewBox="0 0 10 10"><path d="M5 0l1.5 3.4 3.5.4-2.6 2.4.7 3.8L5 8.100 1.900 10l.7-3.800L0 3.800l3.500-.4z"/></svg>`).join('');
+const key = name => `<span class="key">${name}</span>`;
+const option = (code, name, text) => `<button class="option" data-key="${code}"><span class="key kbd">${name}</span> ${text}</button>`;
+const hex = n => '0x' + n.toString(16).toUpperCase().padStart(2, '0');
+const comma = n => String(+n.toFixed(1)).replace('.', ',');
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+let at = 0, onStart = 'fresh', level = LEVELS[0];
+// phase: wait (the shop moves alone), cut, find, evict, byte, size, sab, oops (a mistake being explained), end.
+let phase, g, cache, list, turn, policy, addr, f, scissors, cutDone, cutLeft, byteLeft, errors, hinted, hintOn, ns, target, message, timer, after, cursor, reveal, choices, choice, past;
+let W, H, ox, oy, wide, scale = 1, clock = 0, shownNs = 0, mood = 'neutra', slide = null, leaving = null, sparks = [], drag = -1, lock = 0;   // lock: the press that hurried the last step must not answer this one
+
+// ---- Pixel art --------------------------------------------------------------
+const INK = '#1c1220', C = { b: '#43262b', c: '#74402f', d: '#a8653a', e: '#d99a5b', f: '#f4cf94', g: '#fff4d6', h: '#20382f', i: '#3f6b35', j: '#82a03c', k: '#c9cf5e', l: '#c8402f', m: '#f07f32', n: '#ffc04a', o: '#2f5d7c', p: '#86c5c8' };
+document.documentElement.style.setProperty('--ink', INK);
+const FIELD = { tag: C.n, set: C.p, byte: C.m };
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v)), ease = t => 1 - (1 - clamp(t, 0, 1)) ** 3;
+let pen = ctx;                                            // the shop, or the canvas of a lesson
+const px = (x, y, w, h, color) => { pen.fillStyle = color; pen.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); };
+const SPRITES = Object.fromEntries(Object.entries(ASSETS).map(([id, a]) => { const img = new Image(); img.src = a.src; return [id, { ...a, img }]; }));
+const sprite = (id, x, y, col = 0, row = 0) => { const s = SPRITES[id]; pen.drawImage(s.img, col * s.w, row * s.h, s.w, s.h, Math.round(x), Math.round(y), s.w, s.h); };
+
+// A 5×7 font by columns, the one from the asset tools.
+const FONT = Object.fromEntries('0 3E5149453E|1 00427F4000|2 4261514946|3 2141454B31|4 1814127F10|5 2745454539|6 3C4A494930|7 0171090503|8 3649494936|9 064949291E|A 7E1111117E|B 7F49494936|C 3E41414122|D 7F4141221C|E 7F49494941|F 7F09090901|G 3E4149497A|H 7F0808087F|I 00417F4100|J 2040413F01|K 7F08142241|L 7F40404040|M 7F020C027F|N 7F0408107F|O 3E4141413E|P 7F09090906|Q 3E4151215E|R 7F09192946|S 4649494931|T 01017F0101|U 3F4040403F|V 1F2040201F|W 3F4038403F|X 6314081463|Y 0708700807|Z 6151494543|x 0028102800|? 0201510906|¿ 3048454020|: 0036360000|= 1414141414|+ 08083E0808|/ 2010080402|. 0060600000|, 0050300000|− 0808080808|¡ 00007D0000'.split('|').map(s => s.split(' ')));
+const ACCENT = { Á: 'A', É: 'E', Í: 'I', Ó: 'O', Ú: 'U' };
+function write(text, x, y, color, to = pen) {
+  to.fillStyle = color;
+  x = Math.round(x); y = Math.round(y);
+  for (const ch of text) {
+    const glyph = FONT[ACCENT[ch] ?? ch];
+    if (glyph) for (let i = 0; i < 5; i++) { const bits = parseInt(glyph.slice(i * 2, i * 2 + 2), 16); for (let j = 0; j < 7; j++) if (bits >> j & 1) to.fillRect(x + i, y + j, 1, 1); }
+    if (ACCENT[ch]) { to.fillRect(x + 2, y - 2, 1, 1); to.fillRect(x + 3, y - 3, 1, 1); }
+    x += 6;
+  }
+}
+
+function resized() {
+  // Whole device pixels per art pixel, so nothing gets blurred.
+  const box = $('stage').getBoundingClientRect(), dpr = devicePixelRatio;
+  wide = box.width > box.height * 1.15;
+  const [aw, ah] = wide ? [320, 146] : [190, 246];
+  scale = Math.max(1, Math.floor(Math.min(innerWidth / aw, box.height / ah) * dpr)) / dpr;
+  W = Math.ceil(innerWidth / scale); H = Math.ceil(innerHeight / scale);
+  canvas.width = W; canvas.height = H;
+  canvas.style.width = `${W * scale}px`; canvas.style.height = `${H * scale}px`;
+  ox = Math.floor((innerWidth / scale - aw) / 2);
+  oy = Math.floor((box.top + (box.height - ah * scale) / 2) / scale);
+}
+// Where things are, in art pixels.
+const bitsBox = () => { const cell = wide ? 14 : 15; return { cell, h: wide ? 14 : 18, x: wide ? ox + 74 : ox + 36, y: wide ? oy + 16 : oy + 30 }; };
+const shelfBox = () => wide ? { x: ox + 4, y: oy + 47, w: 214, h: 98 } : { x: ox, y: oy + 64, w: 190, h: 124 };
+const depot = () => wide ? { x: ox + 226, y: oy, w: 92, h: 146 } : { x: ox, y: oy + 190, w: 190, h: 56 };
+function shelfGrid() {
+  const direct = g.kind === 'direct', cols = Math.min(4, g.ways), head = cols === 4 ? 11 : 0, label = head ? 0 : direct ? 34 : 40;
+  const bw = direct ? 78 : 44, rowH = direct ? (wide ? 12 : 15) : wide ? 24 : 28, setH = head + g.ways / cols * rowH, area = shelfBox();
+  const w = label + cols * (bw + 2), h = setH * g.sets;
+  return { cols, head, label, bw, rowH, setH, w, h, x: area.x + Math.floor((area.w - w) / 2), y: area.y + Math.floor((area.h - h) / 2) };
+}
+function slotRect(i) {
+  const s = shelfGrid(), set = Math.floor(i / g.ways), way = i % g.ways;
+  return { x: s.x + s.label + way % s.cols * (s.bw + 2), y: s.y + set * s.setH + s.head + Math.floor(way / s.cols) * s.rowH + (g.kind === 'direct' ? 0 : s.rowH - 23), w: s.bw, h: g.kind === 'direct' ? s.rowH - 1 : 22 };
+}
+
+// ---- What to say --------------------------------------------------------------
+const run = () => level.type === 'run';
+const done = () => level.type === 'run' ? list.length : level.items.length;
+const guided = () => level.guide && turn < (run() ? 3 : 2);
+const place = set => g.kind === 'direct' ? `la línea ${set}` : g.kind === 'full' ? 'la estantería' : `el conjunto ${set}`;
+const named = box => level.names ? `la ${level.names[box.block]}` : `la del tag ${bin(box.tag, g.t)}`;
+function cutWhy() {
+  const middle = g.kind === 'full' ? 'Completamente asociativa: no hay línea ni conjunto' : g.kind === 'direct' ? `${g.lines} líneas: ${plural(g.s, 'bit', 'bits')} de línea` : `${g.lines} líneas en grupos de ${g.ways} son ${g.sets} conjuntos: ${plural(g.s, 'bit', 'bits')} de conjunto`;
+  return `Bloque de ${g.block} bytes: ${plural(g.b, 'bit', 'bits')} de byte. ${middle}. El resto es tag: ${plural(g.t, 'bit', 'bits')}.`;
+}
+function findWhy() {
+  const where = find(cache, addr);
+  return where >= 0 ? `Es hit: en ${place(f.set)} hay una caja con tag ${bin(f.tag, g.t)}.` : `Es miss: en ${place(f.set)} no hay ninguna caja con tag ${bin(f.tag, g.t)}.`;
+}
+const evictWhy = () => `${policy} saca ${RULE[policy]}: ${named(cache.slots[victimNow()])}.`;
+const sizeWhy = () => `${g.s ? `${plural(g.s, 'bit', 'bits')} de ${g.kind === 'direct' ? 'línea' : 'conjunto'} son ${g.sets} ${g.kind === 'direct' ? 'líneas' : 'conjuntos'}` : 'Sin campo del medio hay un solo conjunto'}${g.ways > 1 ? `, con ${g.ways} líneas cada uno` : ''}. Cada línea guarda ${g.block} bytes: ${g.sets}${g.ways > 1 ? ` × ${g.ways}` : ''} × ${g.block} = ${sizeOf(g)}.`;
+const task = () => level.items[turn];
+const sabAsk = () => ({ hit: task().mark === undefined ? 'Armá una dirección que dé hit.' : 'Armá una dirección que dé hit en la caja marcada.', evict: 'Armá una dirección que eche a la caja marcada.', free: 'Armá una dirección que dé miss sin echar a nadie.' })[task().ask];
+function sabWhy() {
+  if (task().ask === 'hit') return 'Copiá en la dirección el tag y el conjunto de la caja. El byte puede ser cualquiera.';
+  if (task().ask === 'evict') return `Poné el conjunto ${split(g, task().mark).set} y un tag que no esté ahí. ${policy} echa ${RULE[policy]}.`;
+  return 'Buscá un conjunto con un lugar libre y poné un tag que no esté ahí.';
+}
+const victimNow = () => victim(cache, f.set, policy, list?.[turn].die);
+
+function tipText() {
+  if (message) return message;
+  const help = guided() || hintOn;
+  if (phase === 'cut') return help ? cutWhy() : `Partí ${hex(addr)} con las tijeras: tag${g.s ? g.kind === 'direct' ? ', línea' : ', conjunto' : ''} y byte.`;
+  if (phase === 'find') return help ? `${findWhy()} ${find(cache, addr) >= 0 ? say('Hacele clic.', 'Tocala.') : `Apretá ${key('MISS')}.`}` : `¿Está ${hex(addr)}? ${g.kind === 'full' ? 'Compará el tag con todas las cajas' : `Mirá ${g.kind === 'direct' ? 'la línea' : 'el conjunto'} y compará el tag`}. Si está, ${say('clic en la caja', 'tocá la caja')}; si no, ${key('MISS')}.`;
+  if (phase === 'evict') return help ? `${evictWhy()} ${say('Hacele clic.', 'Tocala.')}` : `${policy === 'Random' ? `Salió el ${list[turn].die + 1}. ` : ''}No hay lugar. ¿Qué caja se va con ${key(policy)}? ${say('Hacele clic.', 'Tocala.')}`;
+  if (phase === 'byte') return `¿Qué byte de la caja quiere la CPU? ${help ? `Los últimos ${g.b} bits son ${bin(f.byte, g.b)}: apretá ${key(`Byte ${f.byte}`)}.` : `Lo dicen los últimos ${g.b} bits de la dirección.`}`;
+  if (phase === 'size') return help ? sizeWhy() : '¿Cuántos bytes de datos guarda esta caché?';
+  if (phase === 'sab') return hintOn ? `${sabAsk()} ${sabWhy()}` : sabAsk();
+  return run() && list[turn]?.auto ? 'Los primeros pedidos corren solos. Fijate en el orden.' : '';
+}
+function showPanels() {
+  $('level-name').textContent = `${level.id} · ${level.name}`;
+  $('policy').textContent = policy ? (policy === 'Random' ? 'RANDOM' : policy) : '';
+  $('policy').hidden = !policy;
+  const bad = phase === 'oops';
+  $('tip').classList.toggle('bad', bad);
+  $('tip').innerHTML = `<span>${bad ? '<b class="bad">Error.</b> ' : ''}${tipText()}</span>`;
+  const button = (code, text, extra = '') => `<button data-key="${code}" ${extra}>${text}</button>`, kbd = name => `<small class="kbd">${name}</small>`;
+  const main = { cut: button('Space', `Cortar${kbd('Espacio')}`, 'class="ok"'), find: button('x', `MISS${kbd('X')}`, 'class="miss"'), oops: button('Space', `Seguir${kbd('Espacio')}`, 'class="ok"'), sab: button('Space', `Pedir${kbd('Espacio')}`, 'class="ok"') }[phase] ?? '';
+  const answers = ['byte', 'size'].includes(phase) ? choices.map((c, i) => `<button data-choice="${i}" class="${i === choice ? 'sel' : ''}">${phase === 'byte' ? 'Byte ' : ''}${c}</button>`).join('') : '';
+  const hint = ['cut', 'find', 'evict', 'byte', 'size', 'sab'].includes(phase) && !guided() && !hintOn ? button('h', `Pista${kbd('H')}`, 'class="hint"') : '';
+  const html = main + answers + hint;
+  if ($('pad').dataset.html !== html) { $('pad').innerHTML = html; $('pad').dataset.html = html; }
+}
+function showClock() {
+  const text = run() ? `${Math.round(shownNs)} / ${target} ns` : `Errores ${Math.min(errors, LIVES)} / ${LIVES}`;
+  if ($('clock').textContent !== text) $('clock').textContent = text;
+}
+
+// ---- Lessons: the tutorial, and each concept the first time it shows up --------
+// A page is { title, text, formula, draw(t) }; draw works on a 220×80 canvas with the game's own art.
+const say = (keys, fingers) => touch ? fingers : keys;
+const center = (text, y, color, x = 110) => write(text, x - text.length * 3, y, color);
+const loop = (t, end) => t % end;
+// An address cut in fields; `upto` says how many fields, from the right, are already coloured.
+function strip(addr, x, y, at, names, upto = 9) {
+  const word = bin(addr, 8), edges = [0, ...at, 8], tones = at.length > 1 ? [C.n, C.p, C.m] : [C.n, C.m], cell = 14;
+  [...word].forEach((bit, i) => { const n = at.filter(c => i >= c).length, on = edges.length - 2 - n < upto; frameBox(x + i * cell, y, cell + 1, 15, on ? tones[n] : C.g); write(bit, x + i * cell + 5, y + 4, INK); });
+  names.forEach((name, n) => { if (edges.length - 2 - n < upto) center(name, y + 19, tones[n], x + (edges[n] + edges[n + 1]) / 2 * cell); });
+}
+function parcel(x, y, label, w = 44, mark) { frameBox(x, y, w, 18, C.d); px(x + 1, y + 1, w - 2, 1, C.e); px(x + w / 2 - label.length * 3 - 2, y + 5, label.length * 6 + 3, 9, C.g); write(label, x + w / 2 - label.length * 3, y + 6, INK); if (mark) outline({ x, y, w, h: 18 }, mark, 2); }
+const place3 = (x, y, w = 44) => { px(x, y, w, 18, INK); px(x + 1, y + 1, w - 2, 16, C.h); };
+// Lines that appear one by one, one per second.
+const sums = (t, lines, x = 12, y = 10, gap = 17) => lines.forEach(([text, color], i) => { if (t > i * 1.1 + 0.3) write(text, x, y + i * gap, color); });
+const countLines = t => {
+  const n = Math.min(8, Math.floor(loop(t, 6) * 2) + 1);
+  for (let i = 0; i < 8; i++) { write(String(i), 14, 5 + i * 9, C.f); for (let b = 0; b < 4; b++) { px(26 + b * 11, 4 + i * 9, 10, 8, INK); px(27 + b * 11, 5 + i * 9, 8, 6, i < n ? C.p : C.h); } }
+  write(plural(n, 'LÍNEA', 'LÍNEAS'), 92, 14, C.g); write('X 4 BYTES CADA UNA', 92, 32, C.p); write(`= ${n * 4} BYTES`, 92, 50, C.n);
+};
+const compare = t => {
+  const other = loop(t, 7) > 3.5, s = loop(t, 3.5), a = other ? 0x14 : 0x36, hit = !other;
+  write(hex(a), 4, 9, C.n); strip(a, 40, 5, [3, 6], ['TAG', 'LÍN', 'BYTE']);
+  write('LÍN 5', 30, 52, C.f); parcel(66, 47, '001', 60, s > 1 ? (hit ? C.k : C.l) : null);
+  if (s > 1) write(`${bin(a >> 5, 3)} ${hit ? '=' : 'NO ES'} 001`, 136, 46, C.g);
+  if (s > 1.8) write(hit ? 'HIT: 1 NS' : 'MISS: 101 NS', 136, 60, hit ? C.j : C.m);
+};
+// Three places and a queue of requests; `out` is who leaves when D arrives.
+const queue = (seq, out, note) => t => {
+  const s = loop(t, seq.length * 0.7 + 3.2), n = Math.min(seq.length, Math.floor(s / 0.7) + 1), done = seq.slice(0, n), end = s > seq.length * 0.7 + 0.6;
+  write('PEDIDOS', 8, 9, C.f);
+  [...done, ...(end ? ['D'] : [])].forEach((c, i) => { frameBox(56 + i * 14, 5, 12, 14, i === n ? C.n : C.g); write(c, 60 + i * 14, 9, INK); });
+  ['A', 'B', 'C'].forEach((c, i) => {
+    const x = 20 + i * 62, uses = done.filter(q => q === c).length; place3(x, 30, 52);
+    if (uses) { parcel(x, 30, c, 52, end && c === out ? (Math.floor(t * 4) % 2 ? C.l : C.n) : null); write(note(c, done), x + 2, 54, C.f); }
+  });
+  if (end) center(`LLEGA D: SE VA ${out}`, 69, C.n);
+};
+
+// A button as the ones on screen, and the hand that presses it.
+const button = (x, y, label, color, down) => { const w = label.length * 6 + 9; frameBox(x, y + (down ? 1 : 0), w, 16, color); write(label, x + 5, y + 5 + (down ? 1 : 0), color === C.l ? C.g : INK); };
+const hand = (x, y) => [1, 2, 3, 4, 5, 6, 7, 4, 2].forEach((w, i) => { px(x - 1, y + i, w + 2, 1, INK); px(x, y + i, w, 1, C.g); });
+const glide = (from, to, p) => hand(from[0] + (to[0] - from[0]) * ease(p), from[1] + (to[1] - from[1]) * ease(p));
+
+const PAGES = {
+  // The tutorial, from zero.
+  lejos: { title: 'Una estantería cerca y un depósito lejos', text: () => 'La CPU pide datos todo el tiempo. La memoria principal, la <b>RAM</b>, es enorme pero lenta: ir a buscar algo tarda 100 ns. La <b>caché</b> es una memoria chiquita y rápida al lado de la CPU: responde en 1 ns. Guarda copias de lo que se usó hace poco.',
+    draw(t) {
+      const s = loop(t, 6), far = s > 2.6; sprite('deposito-bajo', 140, 18); sprite('clienta', 2, 34, Math.floor(t * 2) % 2, far ? 2 : 1);
+      frameBox(50, 34, 52, 42, C.c); for (let i = 0; i < 2; i++) { place3(54, 37 + i * 19); parcel(54, 37 + i * 19, ['A', 'B'][i], 44, !far && i === 0 ? C.k : null); }
+      write('CACHÉ', 60, 22, C.p); write('RAM', 170, 6, C.m); sprite('montacargas', far ? 182 - ease((s - 2.6) / 2.4) * 74 : 182, 48, Math.floor(t * 8) % 2);
+      write(far ? 'NO ESTÁ: 100 NS MÁS' : 'ESTÁ: 1 NS', 8, 8, far ? C.m : C.j);
+    } },
+  bloque: { title: 'Nada viaja suelto: bloques', text: () => 'La memoria se divide en <b>bloques</b> del mismo tamaño, por ejemplo de 4 bytes. Aunque la CPU pida un solo byte, de la RAM viene <b>el bloque entero</b>, porque lo más probable es que enseguida pida los vecinos.',
+    draw(t) {
+      const s = loop(t, 6), up = s > 3 ? Math.round(ease((s - 3) / 0.6) * 12) : 0;
+      for (let i = 0; i < 8; i++) { const mine = i > 3, x = 4 + i * 26 + (mine ? 4 : 0), y = 38 - (mine ? up : 0); frameBox(x, y, 26, 18, i === 6 && s > 1.2 ? C.n : mine ? C.p : C.e); write((0x30 + i).toString(16), x + 8, y + 6, INK); }
+      center('BLOQUE', 62, C.e, 56); center('BLOQUE', 62, C.p, 164);
+      write(s > 3 ? 'VIENEN LOS 4 BYTES JUNTOS' : s > 1.2 ? 'LA CPU PIDE 0x36' : 'CADA CASILLERO ES UN BYTE', 6, 6, C.n);
+    } },
+  linea: { title: 'Líneas: los lugares de la caché', text: () => 'Cada lugar de la caché se llama <b>línea</b> y guarda exactamente un bloque. Por eso el tamaño de línea y el tamaño de bloque son lo mismo. Contando lo que entra en todas las líneas sale el tamaño de la caché.',
+    formula: 'tamaño de la caché = cantidad de líneas × tamaño de línea', draw: countLines },
+  bits: { title: 'Cuántos bits hacen falta', text: () => 'Las direcciones están en binario. Con 1 bit distinguís 2 cosas; con 2 bits, 4; con 3 bits, 8. Cada bit que agregás <b>duplica</b>. Para elegir entre 8 líneas necesitás 3 bits, porque 2 × 2 × 2 = 8.',
+    formula: 'con n bits se distinguen 2<sup>n</sup> cosas',
+    draw(t) {
+      const n = Math.floor(loop(t, 9) / 3) + 1, all = 2 ** n, on = Math.floor(t * 3) % all;
+      write(`${plural(n, 'BIT', 'BITS')}: ${Array(n).fill(2).join(' X ')}${n > 1 ? ` = ${all}` : ''} VALORES`, 10, 8, C.n);
+      for (let i = 0; i < all; i++) { const x = 10 + i % 4 * 50, y = 26 + Math.floor(i / 4) * 25; frameBox(x, y, 44, 19, i === on ? C.p : C.g); center(`${bin(i, n)}=${i}`, y + 6, INK, x + 22); }
+    } },
+  hexa: { title: '0x36 es una forma corta de escribir bits', text: () => 'Las direcciones suelen escribirse en <b>hexadecimal</b>, con 0x adelante. Cada dígito hexa son 4 bits: el 3 es 0011 y el 6 es 0110. No hace falta que conviertas nada: el juego siempre te muestra los bits.',
+    draw(t) {
+      const s = loop(t, 5); write('0x', 74, 10, C.f);
+      [['3', '0011', C.n], ['6', '0110', C.p]].forEach(([d, b, c], i) => { frameBox(88 + i * 20, 5, 18, 17, c); write(d, 94 + i * 20, 10, INK); if (s > 0.8 + i) [...b].forEach((v, k) => { frameBox(46 + i * 66 + k * 15, 46, 16, 17, c); write(v, 52 + i * 66 + k * 15, 51, INK); }); if (s > 0.6 + i) for (let k = 0; k < 9; k++) px(97 + i * 20 + (i ? k * 3 : -k * 3), 24 + k * 2, 2, 2, c); });
+    } },
+  partes: { title: 'Una dirección tiene partes', text: () => 'De derecha a izquierda: el <b>byte</b> dice cuál de los bytes del bloque es. La <b>línea</b> dice en qué lugar de la caché va ese bloque. El <b>tag</b> es lo que sobra, y sirve para reconocerlo.',
+    draw(t) {
+      const s = loop(t, 7), n = Math.floor(s / 1.7); write('0x36', 8, 13, C.n); strip(0x36, 54, 8, [3, 6], ['TAG', 'LÍNEA', 'BYTE'], n);
+      if (n) write(['', '10: EL BYTE 2 DEL BLOQUE', '101: VA EN LA LÍNEA 5', '001: LA ETIQUETA ES EL TAG 1'][Math.min(3, n)], 24, 56, [C.g, C.m, C.p, C.n][Math.min(3, n)]);
+    } },
+  tag: { title: 'Para qué está el tag', text: () => 'Hay muchos más bloques que líneas, así que varios comparten el mismo lugar. 0x14 y 0x34 van los dos a la línea 5. El <b>tag</b> es la etiqueta de la caja: dice cuál de todos es el que está ahí ahora.',
+    draw(t) {
+      const second = Math.floor(t / 2) % 2; write('0x14', 8, 7, second ? C.d : C.n); strip(0x14, 40, 3, [3, 6], []); write('0x34', 8, 25, second ? C.n : C.d); strip(0x34, 40, 21, [3, 6], []);
+      write('LÍNEA 5', 16, 54, C.p); parcel(66, 49, second ? '001' : '000', 60); write(`TAG ${second}`, 134, 54, C.n);
+    } },
+  hitmiss: { title: 'Hit o miss', text: () => 'Mirás la línea que pide la dirección y comparás los tags. Si coinciden es un <b>hit</b>: el dato está. Si no coinciden, o la línea está vacía, es un <b>miss</b>: hay que traer el bloque de la RAM y ocupa ese lugar.', draw: compare },
+  jugar: { title: 'Tu trabajo en el mostrador', text: () => `Primero cortás la dirección: ${say(`${key('← →')} mueve la tijera, ${key('↑ ↓')} cambia de tijera y ${key('Espacio')} corta. También podés arrastrarlas.`, 'arrastrá las tijeras y tocá Cortar.')} Después buscás la caja: ${say('clic en ella', 'tocala')} si está, o ${key('MISS')} si no. Cada error cuesta 50 ns, y al cuarto la CPU se va. Con ${key('Pista')} te ayudo, pero cuesta una estrella.`,
+    draw(t) {
+      const s = loop(t, 5), a = s < 2 ? 1 + Math.floor(clamp(s, 0, 1.4) / 0.7) : 3, b = s < 2 ? 4 : clamp(4 + Math.floor((s - 2) / 0.6), 4, 6), good = s > 3.6;
+      strip(0x36, 54, 28, [a, b], good ? ['TAG', 'LÍNEA', 'BYTE'] : []); if (!good) for (const c of [a, b]) sprite('tijera', 54 + c * 14 - 6, 11); write(good ? '¡CORTADO!' : 'LLEVÁ CADA TIJERA A SU LUGAR', good ? 82 : 20, 66, good ? C.j : C.f);
+    } },
+
+  // Concepts, each the first time a level needs it.
+  despejar: { title: '¿Cuántas líneas hay?', text: () => 'La ficha te da el tamaño de la caché y el del bloque, pero no cuántas líneas tiene. Se despeja de la misma cuenta: si en total entran 32 bytes y cada línea guarda 4, hay 8 líneas.',
+    formula: 'cantidad de líneas = tamaño de la caché / tamaño de línea', draw: countLines },
+  cortes: { title: 'Dónde van los cortes', text: () => 'Se empieza por la derecha. El bloque tiene 4 bytes: 2 bits para elegir uno. Hay 8 líneas: 3 bits para elegir una. La dirección tiene 8 bits, y los que sobran son el tag.',
+    formula: 'bits de tag = bits de la dirección − bits de línea − bits de byte',
+    draw(t) { const s = loop(t, 8), n = Math.floor(s / 1.7); strip(0x36, 54, 4, [3, 6], ['TAG', 'LÍN', 'BYTE'], n); if (n) write('4 BYTES = 2X2: 2 BITS', 14, 40, C.m); if (n > 1) write('8 LÍNEAS = 2X2X2: 3 BITS', 14, 53, C.p); if (n > 2) write('TAG: 8 - 3 - 2 = 3 BITS'.replaceAll('-', '−'), 14, 66, C.n); } },
+  conjuntos: { title: 'Conjuntos y vías', text: () => 'Ahora las líneas se agrupan. Cada grupo es un <b>conjunto</b>, y la cantidad de líneas de cada grupo son las <b>vías</b>. A un bloque le toca un conjunto fijo, pero puede ir en cualquiera de sus líneas.',
+    formula: 'cantidad de conjuntos = cantidad de líneas / vías',
+    draw(t) {
+      const p = ease((loop(t, 5) - 1.2) / 0.9);
+      for (let i = 0; i < 8; i++) { const x = 30 + (i % 2) * 34 * p, y = 4 + i * 9 + (Math.floor(i / 2) * 18 + 3 - i * 9) * p; frameBox(x, y, 30, 8, i % 4 < 2 ? C.p : C.e); }
+      write('8 LÍNEAS', 120, 14, C.g); if (p > 0.9) { write('EN GRUPOS DE 2', 120, 32, C.p); write('4 CONJUNTOS', 120, 50, C.n); for (let i = 0; i < 4; i++) write(String(i), 18, 8 + i * 18, C.f); }
+    } },
+  cortesConj: { title: 'El corte del medio es el conjunto', text: () => 'El campo del medio ya no elige una línea: elige un conjunto. Con 8 líneas y 2 vías hay 4 conjuntos, y alcanza con 2 bits. El tag gana el bit que perdió el medio.',
+    draw(t) { const s = loop(t, 7), n = Math.floor(s / 1.5); strip(0x36, 54, 4, [4, 6], ['TAG', 'CONJ', 'BYTE'], n); if (n) write('4 BYTES: 2 BITS', 14, 40, C.m); if (n > 1) write('8 / 2 = 4 CONJUNTOS: 2 BITS', 14, 53, C.p); if (n > 2) write('LO QUE SOBRA: 4 BITS DE TAG', 14, 66, C.n); } },
+  asociativa: { title: 'Completamente asociativa', text: () => 'Es el caso extremo: un bloque puede ir en <b>cualquier</b> línea. Como no hay lugar que elegir, el campo del medio desaparece y queda un solo corte: tag y byte. En este nivel las direcciones tienen 10 bits: el tag se queda con los que sobran.',
+    draw(t) { strip(0x36, 54, 4, [6], ['TAG', 'BYTE']); const at = Math.floor(t * 1.5) * 5 % 8; for (let i = 0; i < 8; i++) { place3(12 + i % 4 * 50, 40 + Math.floor(i / 4) * 19, 46); } parcel(12 + at % 4 * 50, 40 + Math.floor(at / 4) * 19, '001101', 46); } },
+  alreves: { title: 'De los campos al tamaño', text: () => 'Se hace el camino inverso: los bits del medio dicen cuántos conjuntos hay (o líneas, si es directa) y los de byte, cuánto mide el bloque. Ojo con las vías: cada conjunto tiene esa cantidad de líneas. El tag no cuenta para el tamaño.',
+    formula: 'tamaño = conjuntos × vías × tamaño de línea',
+    draw(t) { sums(loop(t, 6.5), [['CONJUNTO 2 BITS: 4 CONJUNTOS', C.p], ['2 VÍAS: 4 X 2 = 8 LÍNEAS', C.g], ['BYTE 2 BITS: 4 BYTES POR LÍNEA', C.m], ['8 X 4 = 32 BYTES', C.n]]); } },
+  buscar: { title: 'Buscar en una caché directa', text: () => 'Con <b>correspondencia directa</b> hay una sola línea posible: la que dicen los bits del medio. Leé ese número, andá a esa línea y compará el tag de la caja con el de la dirección. Si la línea está vacía, es un miss.', draw: compare },
+  localidad: { title: 'Los vecinos ya vinieron', text: () => 'Con el miss de 0x36 vino el bloque entero: 0x34, 0x35, 0x36 y 0x37. Si ahora piden un vecino, es hit. Se llama <b>localidad espacial</b>: los programas suelen pedir direcciones cercanas, como al recorrer un arreglo.',
+    draw(t) {
+      const s = loop(t, 6), ask = s < 1.5 ? 2 : s < 3.5 ? 3 : 0, x = 48;
+      for (let i = 0; i < 4; i++) { frameBox(x + i * 32, 30, 32, 20, i === ask ? C.n : C.p); write(`0x${(0x34 + i).toString(16)}`, x + 4 + i * 32, 37, INK); }
+      write(`PIDE 0x${(0x34 + ask).toString(16)}`, 48, 10, C.g); write(ask === 2 ? 'MISS' : 'HIT', 130, 10, ask === 2 ? C.m : C.j); center(ask === 2 ? 'SE TRAE EL BLOQUE' : 'YA HABÍA VENIDO', 62, C.f);
+    } },
+  promedio: { title: 'Cuánto tarda en promedio', text: () => 'El <b>hit rate</b> es la proporción de pedidos que son hit, y el <b>miss rate</b>, la de los que son miss. Todos pagan el hit time (1 ns); los miss pagan además el miss penalty (100 ns). Al final de cada turno vas a ver esta cuenta con tus números.',
+    formula: 'T = hit time + miss rate × miss penalty',
+    draw(t) { const s = loop(t, 7); for (let i = 0; i < 8; i++) if (s > i * 0.25) { const miss = i % 4 === 0; frameBox(10 + i * 25, 6, 23, 17, miss ? C.m : C.j); write(miss ? 'M' : 'H', 19 + i * 25, 11, INK); } if (s > 2.3) write('2 MISSES EN 8 PEDIDOS', 14, 34, C.m); if (s > 3.3) write('T = 1 + 2/8 X 100', 14, 49, C.g); if (s > 4.3) write('T = 26 NS POR PEDIDO', 14, 64, C.n); } },
+  choque: { title: 'Dos bloques, una línea', text: () => 'También se puede sacar la línea con una cuenta. Se numeran los bloques de la memoria y se reparten en ronda entre las líneas: al llegar a la última, se vuelve a empezar. Dos bloques a los que les toca la misma línea se echan entre ellos.',
+    formula: 'bloque = dirección / tamaño de línea<br>línea = resto de bloque / cantidad de líneas',
+    draw(t) { sums(loop(t, 7), [['0x14 = 20: BLOQUE 20 / 4 = 5', C.p], ['5 / 8: RESTO 5, LÍNEA 5', C.g], ['0x34 = 52: BLOQUE 52 / 4 = 13', C.n], ['13 / 8: RESTO 5, LÍNEA 5', C.g]]); } },
+  vias: { title: 'Dos lugares donde mirar', text: () => 'En una caché de 2 vías, los bits del medio te llevan a un conjunto con 2 líneas. El bloque puede estar en cualquiera: compará el tag con <b>las dos</b>. Es miss solo si no coincide ninguna.',
+    draw(t) { const s = loop(t, 4.5); write('0x34', 8, 9, C.n); strip(0x34, 54, 5, [4, 6], ['TAG', 'CONJ', 'BYTE']); write('CONJ 1', 10, 53, C.p); parcel(54, 48, '0001', 56, s > 0.8 && s < 2 ? C.l : null); parcel(118, 48, '0011', 56, s > 2 ? C.k : null); if (s > 0.8) write(s < 2 ? 'NO' : 'HIT', 184, 53, s < 2 ? C.m : C.j); } },
+  fifo: { title: 'No hay lugar: FIFO', text: () => 'El conjunto está lleno y hay que sacar una caja. Cuál se va lo decide el <b>algoritmo de sustitución</b>. FIFO (<i>first in, first out</i>) saca la que <b>entró primero</b>. No importa si la acaban de usar. El triángulo amarillo señala a la próxima en irse.',
+    draw: queue(['A', 'B', 'C', 'A'], 'A', c => `ENTRÓ ${{ A: 1, B: 2, C: 3 }[c]}`) },
+  lru: { title: 'LRU: la que juntó polvo', text: () => 'LRU (<i>least recently used</i>) saca la que lleva <b>más tiempo sin usarse</b>. Cada hit la renueva, aunque haya entrado primera. En la estantería, las cajas que no se usan juntan polvo.',
+    draw: queue(['A', 'B', 'C', 'A'], 'B', (c, d) => `USO ${d.lastIndexOf(c) + 1}`) },
+  lfu: { title: 'LFU: la menos pedida', text: () => 'LFU (<i>least frequently used</i>) cuenta <b>cuántas veces</b> se usó cada caja desde que entró, y saca la de menos usos. El número de cada caja es su contador. Una caja nueva arranca en 1.',
+    draw: queue(['A', 'B', 'A', 'C', 'B'], 'C', (c, d) => `${plural(d.filter(q => q === c).length, 'USO', 'USOS')}`) },
+  azar: { title: 'Un solo conjunto y un dado', text: () => 'Esta caché es completamente asociativa: compará el tag con <b>todas</b> las cajas. Si es miss, la política <b>Random</b> elige al azar: sale un número y se va la caja de ese lugar. Es simple, no lleva ninguna cuenta y en la práctica anda bastante bien.',
+    draw(t) { const s = loop(t, 3), n = s < 1.4 ? Math.floor(t * 9) % 4 : Math.floor(t / 3) % 4; frameBox(16, 26, 26, 26, C.g); write(String(n + 1), 27, 36, C.l); for (let i = 0; i < 4; i++) { parcel(54 + i * 40, 30, 'ABCD'[i], 36, s > 1.4 && i === n ? C.n : null); write(String(i + 1), 70 + i * 40, 54, C.f); } } },
+  tres: { title: 'Mismos pedidos, tres políticas', text: () => 'Hay 4 lugares y vas a ver la misma secuencia tres veces: con FIFO, con LRU y con LFU. Los primeros 7 pedidos corren solos. Después llega E, no hay lugar, y decidís vos. Acá no hay polvo ni contadores: mirá la lista de pedidos.',
+    draw(t) { center('LLEGA E', 8, C.n); 'ABCD'.split('').forEach((c, i) => parcel(20 + i * 46, 24, c, 42)); ['FIFO', 'LRU', 'LFU'].forEach((p, i) => { frameBox(24 + i * 62, 54, 48, 17, Math.floor(t) % 3 === i ? C.n : C.g); center(p, 59, INK, 48 + i * 62); }); } },
+  memoria: { title: 'Un truco para llevar LRU', text: () => 'En este nivel no hay polvo. Llevá una lista por conjunto: cada vez que se usa una caja, pasala <b>al final</b>. La que queda primera es la que lleva más tiempo sin usarse, y es la que se va.',
+    draw(t) {
+      const seq = 'ABCACB', s = loop(t, 8), n = Math.min(6, Math.floor(s) + 1), order = [...seq.slice(0, n)].reduce((o, c) => [...o.filter(q => q !== c), c], []);
+      write(`SE USA ${seq[n - 1]}: VA AL FINAL`, 14, 10, C.g); order.forEach((c, i) => parcel(30 + i * 56, 30, c, 48, i === n - 1 || i === order.length - 1 ? C.k : null)); if (order.length === 3) write(`PRIMERA: SE IRÍA ${order[0]}`, 14, 62, C.n);
+    } },
+  sabotaje: { title: 'Ahora molestás vos', text: () => `Se invierten los roles: vos armás la dirección. ${say(`${key('← →')} elige un bit, ${key('↑ ↓')} lo cambia y ${key('Espacio')} la pide. También podés hacer clic en los bits.`, 'Tocá un bit para cambiarlo y después Pedir.')} Los del medio eligen el conjunto; los del tag, si es una caja que está (hit) o una nueva (miss).`,
+    draw(t) { const flip = [0, 1, 5][Math.floor(t / 1.2) % 3], a = 0x24 ^ (Math.floor(t / 0.6) % 2 ? 1 << (7 - flip) : 0); write(hex(a), 8, 21, C.n); strip(a, 54, 16, [4, 6], ['TAG', 'CONJ', 'BYTE']); outline({ x: 54 + flip * 14, y: 16, w: 15, h: 15 }, C.l, 2); center('CADA BIT CAMBIA LA DIRECCIÓN', 62, C.f); } },
+};
+// Each world's own tutorial: what a turn is like there and what to press.
+Object.assign(PAGES, {
+  turno2: { title: 'Mundo 2: atender pedidos', text: () => 'Ahora hay una estantería de verdad, y cada pedido se atiende por pasos. <b>1.</b> Cortás la dirección, como en el mundo 1. <b>2.</b> Decís si la caja está o no. <b>3.</b> Decís qué byte de la caja quiere la CPU. Los pasos 1 y 3 son solo para los primeros pedidos: después respondés nada más que hit o miss.',
+    draw(t) { sums(loop(t, 7), [['LLEGA UN PEDIDO: 0x36', C.g], ['1. CORTAR: 001 101 10', C.n], ['2. ¿ESTÁ LA CAJA? HIT O MISS', C.p], ['3. ¿QUÉ BYTE DE LA CAJA?', C.m]]); } },
+  responder: { title: 'Qué apretar: hit o miss', text: () => `Si la caja <b>está</b> (mismo tag, en su línea), es hit: ${say(`hacé clic en ella, o llegá con las flechas y apretá ${key('Espacio')}`, 'tocá la caja')}. Si <b>no está</b>, apretá ${key('MISS')}${say(` o la tecla ${key('X')}`, '')}. Después de un miss no tenés que acomodar nada: el montacargas trae el bloque y lo deja en su línea.`,
+    draw(t) {
+      const miss = loop(t, 9) > 4, s = miss ? loop(t, 9) - 4 : loop(t, 9), pressed = s > 1.8, back = miss && s > 2.6;
+      write(miss ? 'PIDE 0x14: LÍNEA 5, TAG 000' : 'PIDE 0x36: LÍNEA 5, TAG 001', 10, 6, C.n); write('LÍN 5', 10, 32, C.p); place3(46, 27, 70);
+      if (!back) parcel(46, 27, '001', 70, !miss && pressed ? C.k : null); else parcel(46 + (1 - ease((s - 2.6) / 0.8)) * 104, 27 + (1 - ease((s - 2.6) / 0.8)) * 24, '000', 70);
+      button(158, 28, 'MISS', C.l, miss && pressed && s < 2.3); glide([130, 56], miss ? [184, 38] : [100, 38], (s - 0.7) / 0.9);
+      if (pressed) write(miss ? 'NO ESTÁ: VIENE SOLA' : 'ESTÁ: ES HIT', 10, 64, miss ? C.m : C.j);
+    } },
+  cualbyte: { title: 'Y después: ¿qué byte?', text: () => `La caja trae 4 bytes, numerados del 0 al 3, pero la CPU quiere uno solo. Te lo dicen los <b>últimos 2 bits</b> de la dirección: 00 es el 0, 01 es el 1, 10 es el 2 y 11 es el 3. ${say(`Hacé clic en el botón de ese byte, o elegilo con ${key('← →')} y apretá ${key('Espacio')}.`, 'Tocá el botón de ese byte.')} Se pregunta igual si fue hit o miss.`,
+    draw(t) {
+      const order = [2, 1, 3, 0], k = Math.floor(t / 2.6) % 4, s = loop(t, 2.6), n = order[k], x = i => 12 + i * 50, press = s > 1.2;
+      write(hex(0x34 + n), 8, 7, C.n); strip(0x34 + n, 54, 3, [3, 6], ['', '', ''], 1); write(`${bin(n, 2)} = ${n}`, 176, 7, C.m);
+      frameBox(8, 24, 204, 19, C.d); for (let i = 0; i < 4; i++) { frameBox(x(i), 27, 46, 13, press && i === n ? C.n : C.o); center(String(i), 30, press && i === n ? INK : C.g, x(i) + 23); }
+      for (let i = 0; i < 4; i++) button(x(i), 52, 'BYTE ' + i, i === n && press ? C.n : C.g, i === n && press && s < 1.6);
+      glide([x(order[(k + 3) % 4]) + 24, 65], [x(n) + 24, 65], (s - 0.4) / 0.7);
+    } },
+  turno3: { title: 'Mundo 3: cuando no hay lugar', text: () => `Respondés igual que antes: ${say('clic en la caja', 'tocás la caja')} si está, ${key('MISS')} si no. Lo nuevo es que cada caja tiene varios lugares posibles. Si es miss y queda alguno libre, la caja nueva entra sola. Si están todos ocupados, <b>elegís vos cuál se va</b>.`,
+    draw(t) { sums(loop(t, 7), [['ESTÁ: TOCÁS LA CAJA', C.j], ['NO ESTÁ: APRETÁS MISS', C.m], ['¿HAY LUGAR? ENTRA SOLA', C.p], ['¿ESTÁ LLENO? ELEGÍS CUÁL SE VA', C.n]]); } },
+  sacar: { title: 'Qué apretar: elegir quién se va', text: () => `Después de ${key('MISS')}, si el conjunto está lleno, se ilumina. ${say(`Hacé clic en la caja que se tiene que ir, o elegila con las flechas y apretá ${key('Espacio')}`, 'Tocá la caja que se tiene que ir')}. No la elegís a gusto: la decide la <b>política</b>, que está escrita arriba (FIFO, LRU, LFU o Random). La caja nueva ocupa ese lugar sola.`,
+    draw(t) {
+      const s = loop(t, 7), full = s > 1.7, out = ease((s - 3.8) / 0.6), come = ease((s - 4.6) / 0.7);
+      write('LLEGA LA C', 8, 7, C.n); frameBox(164, 3, 48, 15, C.n); write('FIFO', 176, 7, INK);
+      if (full) px(4, 24, 150, 24, C.o); write('CONJ 1', 8, 33, C.p);
+      for (const x of [50, 102]) place3(x, 27); parcel(102, 27, 'B', 44);
+      if (s < 3.8) parcel(50, 27, 'A', 44, s > 3.4 ? C.l : null); else if (out < 1) parcel(50 + out * 120, 27 + out * 34 - Math.sin(out * 3.14) * 14, 'A', 44); if (s > 4.6) parcel(50 + (1 - come) * 120, 27 + (1 - come) * 34, 'C', 44, come === 1 ? C.k : null);
+      button(168, 28, 'MISS', C.l, s > 1.3 && s < 1.7); if (s < 1.9) glide([130, 60], [190, 38], (s - 0.4) / 0.8); else glide([190, 38], [84, 38], (s - 2.3) / 1);
+      write(s > 4.6 ? 'LA C ENTRA SOLA' : full ? '¿CUÁL SE VA? LA PRIMERA' : 'NO ESTÁ: MISS', 8, 64, full ? C.g : C.m);
+    } },
+  ayudas: { title: 'Las marcas en las cajas', text: () => 'En los primeros niveles, la estantería te ayuda con una marca distinta para cada política. FIFO: un <b>triángulo</b> en la próxima que sale. LRU: <b>polvo</b> en las que no se usan; se va la más polvorienta. LFU: el <b>número</b> de usos; se va la que tiene menos. Random: se va la del número que salga en el <b>dado</b>.',
+    draw(t) {
+      const now = Math.floor(t / 1.6) % 4;
+      ['FIFO', 'LRU', 'LFU', 'RANDOM'].forEach((name, i) => {
+        const x = 8 + i * 53; center(name, 8, i === now ? C.n : C.f, x + 22); parcel(x, 24, 'ABCD'[i], 44); frameBox(x, 41, 44, 14, C.d);
+        if (i === 0) for (let k = 0; k < 5; k++) px(x + 34 + k, 44 + k, 1, 9 - k * 2, C.n);
+        if (i === 1) dust(x, 42, 44, 11, 1);
+        if (i > 1) { px(x + 33, 43, 9, 10, INK); write(i === 2 ? '1' : '4', x + 35, 45, C.n); }
+        if (i === 3) { frameBox(x + 13, 59, 17, 17, C.g); write('4', x + 19, 64, C.l); }
+        if (i === now) outline({ x, y: 24, w: 44, h: 31 }, C.n, 2);
+      });
+    } },
+  encargos: { title: 'Los tres encargos', text: () => 'Abajo de la estantería dice qué hay que lograr. <b>Un hit:</b> copiá el conjunto y el tag de una caja que esté. <b>Echar a la caja marcada:</b> poné su mismo conjunto y un tag que no esté ahí. <b>Un miss sin echar a nadie:</b> elegí un conjunto con lugar libre y un tag que no esté. El byte da igual.',
+    draw(t) { sums(loop(t, 7), [['HIT: TAG Y CONJUNTO DE UNA CAJA', C.j], ['ECHAR: SU CONJUNTO, OTRO TAG', C.m], ['SIN ECHAR: CONJUNTO CON LUGAR', C.p], ['BYTE: CUALQUIERA', C.f]]); } },
+  ejemplo: { title: 'Un ejemplo, bit por bit', text: () => `Te piden un hit en la caja marcada: está en el conjunto 1 y su tag es 0010. Cambiás los bits hasta que el tag diga 0010 y el conjunto 01, y recién ahí apretás ${key('Pedir')}. Mientras cambiás bits no pasa nada: solo cuenta cuando pedís.`,
+    draw(t) {
+      const s = loop(t, 7), a = (s > 1.5 ? 0x20 : 0) + (s > 3.2 ? 4 : 0), hit = s > 5.2;
+      write(hex(a), 8, 9, C.n); strip(a, 54, 5, [4, 6], ['TAG', 'CONJ', 'BYTE']); write('CONJ 1', 8, 53, C.p); parcel(50, 48, '0010', 60, hit ? C.k : Math.floor(t * 4) % 2 ? C.l : C.n);
+      button(158, 48, 'PEDIR', C.n, hit && s < 5.6); if (hit) write('¡HIT!', 118, 53, C.j);
+      if (s < 1.8) glide([130, 66], [88, 14], (s - 0.4) / 0.8); else if (s < 3.6) glide([88, 14], [130, 14], (s - 2.1) / 0.8); else glide([130, 14], [176, 58], (s - 4) / 0.8);
+    } },
+});
+const INTRO = { 2: ['turno2', 'buscar', 'responder', 'cualbyte'], 3: ['turno3', 'vias', 'sacar', 'ayudas'], 4: ['sabotaje', 'encargos', 'ejemplo'] };
+const TUTORIAL = ['lejos', 'bloque', 'linea', 'bits', 'hexa', 'partes', 'tag', 'hitmiss', 'jugar'];
+// What each level teaches: [phase in which it shows up, first turn it can, pages].
+const LEARN = {
+  '1-1': [['cut', 0, ['despejar', 'cortes']]], '1-2': [['cut', 0, ['conjuntos', 'cortesConj']]], '1-3': [['cut', 0, ['asociativa']]], '1-4': [['size', 0, ['alreves']]],
+  '2-1': [['find', 1, ['localidad']]], '2-2': [['find', 0, ['promedio']]], '2-3': [['find', 0, ['choque']]],
+  '3-1': [['evict', 0, ['fifo']]], '3-2': [['cut', 0, ['lru']]], '3-3': [['cut', 0, ['lfu']]], '3-4': [['cut', 0, ['azar']]], '3-5': [['wait', 0, ['tres']]], '3-6': [['find', 0, ['memoria']]],
+  'S-1': [],
+};
+const TEACH = !FIXED_SEED || launchParam('lessons') !== null;      // a seeded round goes straight to the game
+const seen = new Set(saved.get('seen', []));
+let lesson = [], page = 0, pageTime = 0, lessonFrom = 'title', afterLesson = null;
+const lessonPen = $('lesson-art').getContext('2d');
+
+function teach(pages, then) {
+  lesson = pages; lessonFrom = state; afterLesson = then;
+  showPage(0); show('lesson');
+}
+function showPage(i) {
+  page = i; pageTime = 0;
+  const p = PAGES[lesson[i]], last = i === lesson.length - 1;
+  $('lesson-title').textContent = p.title; $('lesson-text').innerHTML = p.text();
+  $('lesson-formula').innerHTML = p.formula ?? ''; $('lesson-formula').hidden = !p.formula;
+  $('lesson-count').textContent = lesson.length > 1 ? `${i + 1} / ${lesson.length}` : '';
+  $('lesson-keys').innerHTML = (i ? option('ArrowLeft', '←', 'anterior') : '') + option('Space', 'Espacio', last ? (lessonFrom === 'playing' || afterLesson === startRound ? '¡a jugar!' : 'listo') : 'siguiente') + (last ? '' : option('Escape', 'Esc', 'saltear'));
+  $('lesson').firstElementChild.scrollTop = 0;
+}
+function closeLesson() {
+  for (const id of lesson) seen.add(id);
+  if (!FIXED_SEED) saved.set('seen', [...seen]);
+  const then = afterLesson; afterLesson = null;
+  show(lessonFrom);
+  _pressed.clear(); lock = 0.2;
+  then?.();
+}
+function lessonInput() {
+  if (wasPressed('pause')) closeLesson();
+  else if (wasPressed('left')) { if (page) showPage(page - 1); }
+  else if (wasPressed('right') || wasPressed('action')) { if (page === lesson.length - 1) { if (wasPressed('action')) closeLesson(); } else { showPage(page + 1); sound(520, 0.05, 'triangle'); } }
+}
+// Called while playing: is there something here nobody explained yet?
+function somethingNew() {
+  if (!TEACH) return false;
+  const due = LEARN[level.id].find(([when, from, pages]) => when === phase && turn >= from && !pages.every(id => seen.has(id)));
+  if (due) teach(due[2]);
+  return !!due;
+}
+const reviewLevel = () => teach([...INTRO[level.w] ?? [], ...LEARN[level.id].flatMap(([, , pages]) => pages)]);
+function drawLesson(dt) {
+  pageTime += dt; pen = lessonPen;
+  px(0, 0, 220, 80, C.h); PAGES[lesson[page]].draw(pageTime);
+  pen = ctx;
+}
+
+// ---- Level menu -----------------------------------------------------------------
+function build() {
+  new ResizeObserver(resized).observe($('stage'));         // the buttons below come and go
+  $('levels').innerHTML = WORLDS.map((name, w) => `<section class="world"><h2><i>${w === 3 ? 'S' : w + 1}</i>${name}<small></small></h2><p class="dim">${TOPICS[w]}</p><div>`
+    + LEVELS.map((l, i) => l.w === w + 1 ? `<button data-level="${i}" title="${l.name}" aria-label="${l.id} ${l.name}">${l.id.split('-')[1]}<span></span></button>` : '').join('') + '</div></section>').join('');
+  $('levels').addEventListener('click', event => { const b = event.target.closest('button'); if (b) { choose(+b.dataset.level); startRound(); } });
+  const logo = $('logo').getContext('2d');
+  write('¿HIT', 1, 4, C.j, logo); write('O', 31, 4, C.g, logo); write('MISS?', 43, 4, C.l, logo);
+  $('pad').addEventListener('click', event => { const b = event.target.closest('[data-choice]'); if (b && state === 'playing') { choice = +b.dataset.choice; answerChoice(); } });
+  canvas.addEventListener('pointerdown', event => { if (state === 'playing') { canvas.setPointerCapture(event.pointerId); point(event, true); } });
+  canvas.addEventListener('pointermove', event => { if (state === 'playing') point(event, false); });
+  for (const name of ['pointerup', 'pointercancel']) canvas.addEventListener(name, () => { drag = -1; });
+}
+function choose(i) {
+  at = clamp(i, 0, LEVELS.length - 1);
+  onStart = 'fresh';
+  document.querySelectorAll('#levels button').forEach((b, j) => { b.classList.toggle('sel', j === at); b.querySelector('span').innerHTML = starsHtml(stars[LEVELS[j].id] | 0); });
+  document.querySelectorAll('.world').forEach((card, n) => {
+    const own = LEVELS.filter(l => l.w === n + 1);
+    card.classList.toggle('here', LEVELS[at].w === n + 1);
+    card.querySelector('small').textContent = `${own.reduce((sum, l) => sum + (stars[l.id] | 0), 0)}/${own.length * 3}`;
+  });
+  document.querySelector('#levels button.sel').closest('.world').scrollIntoView({ block: 'nearest' });
+  $('which').textContent = `Tutorial ${LEVELS[at].w === 4 ? 'S' : LEVELS[at].w}`;
+  $('chosen').innerHTML = `${key(LEVELS[at].id)} · ${LEVELS[at].name}`;
+}
+// Up and down go to the closest level in the next row on screen, whatever the number of columns.
+function chooseRow(way) {
+  const all = [...document.querySelectorAll('#levels button')].map((b, i) => { const r = b.getBoundingClientRect(); return { i, x: r.left, y: r.top }; }), me = all[at];
+  const next = all.filter(o => (o.y - me.y) * way > 10).sort((a, b) => Math.abs(a.y - me.y) - Math.abs(b.y - me.y) || Math.abs(a.x - me.x) - Math.abs(b.x - me.x));
+  if (next.length) choose(next[0].i);
+}
+function toTitle() { onStart = 'fresh'; reset(); show('title'); choose(at); }
+function screenInput(pressed) {
+  if (state === 'title') {
+    if (pressed === 't') { teach(INTRO[LEVELS[at].w] ?? TUTORIAL); return true; }
+    const is = action => ACTIONS[action].includes(pressed);
+    if (is('left')) choose(at - 1); else if (is('right')) choose(at + 1); else if (is('up')) chooseRow(-1); else if (is('down')) chooseRow(1); else return false;
+    sound(520, 0.05, 'triangle');
+    return true;
+  }
+  if (pressed === 'l') { toTitle(); return true; }
+  if (pressed === 'r') { onStart = 'fresh'; startRound(); return true; }
+  return false;
+}
+
+// ---- Rules ------------------------------------------------------------------
+function reset() {
+  if (onStart === 'next') at = Math.min(at + 1, LEVELS.length - 1);
+  onStart = 'fresh';
+  level = LEVELS[at];
+  errors = ns = shownNs = 0; hinted = false; turn = -1; message = ''; policy = level.policies?.[0] ?? '';
+  cutLeft = level.cut ?? 0; byteLeft = level.byte ?? 0; cursor = 0; slide = leaving = null; reveal = -1; past = []; sparks = [];
+  list = run() ? plan(level, random) : null;
+  target = run() ? turnTime(list) + LIVES * MISTAKE : 0;
+  score = total();
+  if (level.g) { g = shape(...level.g); cache = loaded(level); }
+  nextTurn();
+}
+const wait = (seconds, then) => { phase = 'wait'; timer = seconds; after = then; showPanels(); };
+function ask(next) { phase = next; lock = 0.2; hintOn = false; message = ''; reveal = -1; showPanels(); }
+
+function nextTurn() {
+  turn++; mood = 'neutra'; message = ''; reveal = -1;
+  if (turn >= done()) { turn = done() - 1; return wait(0.5, () => conclude(true)); }
+  scissors = null; cutDone = false;
+  if (!run()) {
+    if (level.type === 'sab') { addr = task().from; f = split(g, addr); scissors = cuts(g); cutDone = true; choice = 0; return ask('sab'); }
+    const item = level.items[turn];
+    g = shape(...item.slice(0, 4)); addr = item[4]; f = split(g, addr);
+    if (level.type === 'size') { scissors = cuts(g); cutDone = true; choices = sizeOptions(g); choice = 0; return ask('size'); }
+    return askCut();
+  }
+  const r = list[turn];
+  if (r.fresh) { cache = loaded(level); policy = r.policy; past = []; slide = leaving = null; if (turn) message = `Estantería vacía, mismos pedidos, otra política: ${key(policy)}.`; }
+  addr = r.addr; f = split(g, addr);
+  noise(0.04, 0.1, 3000);
+  wait(r.fresh && turn ? 1.6 : r.auto ? 0.3 : 0.2, () => {
+    message = '';
+    if (cutLeft > 0) return askCut();
+    scissors = cuts(g); cutDone = true;
+    if (r.auto) return settle();
+    askFind();
+  });
+}
+function askCut() { scissors = g.s ? [1, 2] : [1]; drag = -1; choice = 0; ask('cut'); }
+function askFind() { if (cursor >= g.lines) cursor = 0; ask('find'); if (guided()) { reveal = find(cache, addr); } }
+
+// A mistake costs time, says why, and the shop goes on as it should have.
+function oops(text, slot, then) {
+  errors++; ns += run() ? MISTAKE : 0; mood = 'molesta'; shake = 0.25; message = text; reveal = slot; lock = 0.2; after = then; phase = 'oops';
+  noise(0.2, 0.25, 500); sound(180, 0.25, 'square', 90, 0.08);
+  showPanels();
+}
+function right() { sound(660, 0.07, 'triangle', 880, 0.12); }
+
+function submitCut() {
+  const want = cuts(g), good = want.every((c, i) => c === scissors[i]);
+  const then = () => {
+    scissors = want; cutDone = true;
+    if (run()) return askFind();
+    message = `${hex(addr)}: tag ${bin(f.tag, g.t)}${g.s ? `, ${g.kind === 'direct' ? 'línea' : 'conjunto'} ${f.set}` : ''}, byte ${f.byte}.`; mood = 'contenta';
+    wait(1.5, nextTurn);
+  };
+  if (!good) { scissors = want; cutDone = true; return oops(cutWhy(), -1, then); }
+  cutLeft--; noise(0.06, 0.25, 5000); right(); then();
+}
+function answerFind(i) {
+  const where = find(cache, addr);
+  if (i === where) { right(); return settle(); }
+  let why = '';
+  if (i >= 0) {
+    const set = Math.floor(i / g.ways), box = cache.slots[i];
+    why = set !== f.set ? `Tocaste ${place(set)} y la dirección pide ${place(f.set)}. ` : box ? `Esa caja tiene tag ${bin(box.tag, g.t)}. ` : 'Ese lugar está vacío. ';
+  }
+  oops(why + findWhy(), where, settle);
+}
+// Hit or miss is settled: the clock runs, and on a miss somebody may have to leave.
+function settle() {
+  const r = list[turn], hit = find(cache, addr) >= 0;
+  message = ''; reveal = -1;
+  if (hit || r.auto || g.ways === 1 || freeSlot(cache, f.set) >= 0) return move();
+  cursor = f.set * g.ways;
+  ask('evict');
+  if (guided()) reveal = victimNow();
+}
+function answerEvict(i) {
+  const out = victimNow();
+  if (i === out) { right(); return move(); }
+  const box = cache.slots[i], set = Math.floor(i / g.ways);
+  oops(set !== f.set ? `Esa caja es de ${place(set)} y la nueva va en ${place(f.set)}. ${evictWhy()}` : `Sacaste ${named(box)}, pero ${policy} saca ${RULE[policy]}: ${named(cache.slots[out])}.`, out, move);
+}
+function move(then = deliver) {
+  const r = access(cache, addr, policy, list?.[turn].die);
+  message = ''; reveal = -1;
+  if (run()) ns += HIT + (r.hit ? 0 : PENALTY);
+  past.push(f.block);
+  if (r.hit) {
+    const box = slotRect(r.at);
+    burst(box.x + box.w / 2, box.y + box.h / 2, C.k); sound(880, 0.1, 'triangle', 1320, 0.14);
+    message = `<b class="good">HIT</b> · 1 ns`;
+    return wait(list?.[turn].auto ? 0.45 : 0.35, then);
+  }
+  slide = { i: r.at, t: 0 };
+  if (r.out) leaving = { box: r.out, i: r.at, t: 0 };
+  noise(0.35, 0.14, 700); sound(150, 0.4, 'sawtooth', 210, 0.04);
+  message = `<b class="bad">MISS</b> · 1 + 100 ns: viene el bloque entero${r.out ? `, y se va ${named(r.out)}` : ''}.`;
+  wait(0.95, then);
+}
+function deliver() {
+  if (byteLeft > 0) { choices = Array.from({ length: g.block }, (_, i) => `${i}`); choice = 0; ask('byte'); reveal = find(cache, addr); return; }
+  serve();
+}
+function serve() { mood = 'contenta'; message = ''; wait(list?.[turn].auto ? 0.1 : 0.25, nextTurn); }
+function answerChoice() {
+  if (phase === 'byte') {
+    if (choice === f.byte) { byteLeft--; right(); return serve(); }
+    return oops(`Los últimos ${g.b} bits son ${bin(f.byte, g.b)}: el byte ${f.byte}.`, -1, serve);
+  }
+  if (phase !== 'size') return;
+  const then = () => { message = sizeWhy(); mood = 'contenta'; wait(2.2, nextTurn); };
+  if (choices[choice] === sizeOf(g)) { right(); return then(); }
+  oops(sizeWhy(), -1, nextTurn);
+}
+function submitSab() {
+  f = split(g, addr);
+  const why = sabotage(cache, task(), addr, policy);
+  if (why) return oops(why, -1, () => ask('sab'));
+  right(); move(() => { mood = 'molesta'; wait(0.3, nextTurn); });
+}
+function flip(i) { addr ^= 1 << (g.bits - 1 - i); f = split(g, addr); choice = i; sound(addr >> (g.bits - 1 - i) & 1 ? 620 : 420, 0.05, 'triangle'); if (message) { message = ''; showPanels(); } }
+
+function conclude(won) {
+  const last = at === LEVELS.length - 1, earned = won ? Math.max(1, 3 - Math.min(errors, 2) - (hinted ? 1 : 0)) : 0;
+  phase = 'end';
+  if (earned > (stars[level.id] | 0)) { stars[level.id] = earned; if (!FIXED_SEED) saved.set('stars', stars); }
+  score = total();
+  endRound(won, { title: won ? ({ run: 'TURNO CERRADO', sab: 'SABOTAJE COMPLETO' }[level.type] ?? 'BIEN CORTADO') : 'LA CPU SE CANSÓ', detail: won ? level.why ?? '' : 'Cuatro errores y ya no se llega al tiempo objetivo.' });
+  if (won && level.type === 'size') $('over-title').textContent = 'CUENTAS CLARAS';
+  $('bill').innerHTML = won && run() ? bill() : '';
+  const lost = [errors && plural(errors, 'error', 'errores'), hinted && 'pediste una pista'].filter(Boolean).join(' y ');
+  $('over-best').innerHTML = won ? starsHtml(earned) + (lost ? `<small class="dim">${lost}</small>` : '') : '';
+  $('over-keys').innerHTML = option('Space', 'Espacio', won && !last ? 'siguiente nivel' : 'jugar de nuevo') + (won && !last ? option('r', 'R', 'repetir') : '') + option('l', 'L', 'niveles');
+  onStart = won && !last ? 'next' : 'fresh';
+  if (won) [523, 659, 784].forEach((note, i) => setTimeout(() => sound(note, 0.18, 'triangle', note, 0.14), i * 110));
+}
+// The average access time with the numbers of this turn.
+function bill() {
+  const n = list.length, misses = list.filter(r => !r.hit).length, mean = turnTime(list) / n, exact = Number.isInteger(mean * 10);
+  const rows = level.policies?.length > 1 ? `${level.policies.map(p => { const own = list.filter(r => r.policy === p); return `${p}: ${own.filter(r => !r.hit).length} misses en ${own.length}`; }).join(' · ')}<br>` : '';
+  return `${rows}Hit rate: ${n - misses}/${n}<br>T = hit time + miss rate × miss penalty<br>T = 1 + ${misses}/${n} × 100 ${exact ? '=' : '≈'} <b>${comma(mean)} ns</b> por pedido<br>`
+    + `${n} pedidos: ${turnTime(list)} ns${errors ? ` + ${plural(errors, 'error', 'errores')} × 50 ns = ${ns} ns` : ''} <span class="dim">(objetivo ${target})</span>`;
+}
+
+// ---- Input ------------------------------------------------------------------
+function point(event, down) {
+  const x = event.clientX / scale, y = event.clientY / scale, b = bitsBox();
+  if (phase === 'wait' && down) { timer = Math.min(timer, 0.08); return; }
+  if (phase === 'cut') {
+    const spot = (x - b.x) / b.cell;
+    if (down) { if (y < b.y - 26 || y > b.y + b.h + 14 || spot < -1 || spot > g.bits + 1) return; drag = scissors.length < 2 || Math.abs(spot - scissors[0]) < Math.abs(spot - scissors[1]) || spot < scissors[0] ? 0 : 1; choice = drag; }
+    if (drag >= 0) setScissor(drag, Math.round(spot));
+  } else if (phase === 'sab' && down) {
+    const i = Math.floor((x - b.x) / b.cell);
+    if (i >= 0 && i < g.bits && y > b.y - 6 && y < b.y + b.h + 12) flip(i);
+  } else if (phase === 'find' || phase === 'evict') {
+    const i = cache.slots.findIndex((_, n) => { const r = slotRect(n); return x >= r.x - 1 && x < r.x + r.w + 1 && y >= r.y - 1 && y < r.y + r.h + 1; });
+    if (i < 0) return;
+    cursor = i;
+    if (down && lock <= 0) phase === 'find' ? answerFind(i) : answerEvict(i);
+  }
+}
+function setScissor(i, to) {
+  const low = i ? scissors[0] + 1 : 1, high = i === 0 && scissors.length > 1 ? scissors[1] - 1 : g.bits - 1, next = clamp(to, low, high);
+  if (next === scissors[i]) return;
+  scissors[i] = next; noise(0.03, 0.12, 4000);
+}
+// The closest slot in that direction.
+function steer(dx, dy) {
+  const from = slotRect(cursor), only = phase === 'evict' ? waysOf(cache, f.set) : cache.slots.map((_, i) => i);
+  const near = only.map(i => ({ i, r: slotRect(i) })).map(({ i, r }) => ({ i, along: (r.x - from.x) * dx + (r.y - from.y) * dy, off: Math.abs((r.x - from.x) * dy) + Math.abs((r.y - from.y) * dx) }))
+    .filter(o => o.along > 0 && (dy || o.off < 2)).sort((a, b) => a.off * 3 + a.along - b.off * 3 - b.along);
+  if (near.length) { cursor = near[0].i; sound(480, 0.04, 'triangle', undefined, 0.06); }
+}
+const KEYS = ['left', 'right', 'up', 'down', 'miss', 'hint', 'action'];
+function update(dt) {
+  if (phase !== 'oops' && somethingNew()) return;
+  const did = KEYS.find(wasPressed), dx = { left: -1, right: 1 }[did] ?? 0, dy = { up: -1, down: 1 }[did] ?? 0;
+  if (phase === 'wait') {
+    timer -= dt;
+    if (did) timer = Math.min(timer, 0.08);              // whoever is in a hurry can hurry the shop
+    if (timer <= 0) after();
+    return;
+  }
+  lock -= dt;
+  if (!did || (did === 'action' && lock > 0)) return;
+  if (phase === 'oops') { if (did === 'action') { if (errors > LIVES) return conclude(false); mood = 'neutra'; message = ''; after(); } return; }
+  if (did === 'hint') {
+    if (guided() || hintOn) return;
+    hintOn = hinted = true; message = '';
+    if (phase === 'find') reveal = find(cache, addr);
+    if (phase === 'evict') reveal = victimNow();
+    sound(880, 0.12, 'triangle', 990, 0.08);
+    return showPanels();
+  }
+  if (phase === 'cut') {
+    if (dx) setScissor(choice, scissors[choice] + dx);
+    if (dy) choice = (choice + 1) % scissors.length;
+    if (did === 'action') submitCut();
+  } else if (phase === 'find' || phase === 'evict') {
+    if (dx || dy) steer(dx, dy);
+    if (did === 'miss' && phase === 'find') answerFind(-1);
+    if (did === 'action') phase === 'find' ? answerFind(cursor) : answerEvict(cursor);
+  } else if (phase === 'byte' || phase === 'size') {
+    if (dx || dy) { choice = (choice + (dx || dy) + choices.length) % choices.length; showPanels(); }
+    if (did === 'action') answerChoice();
+  } else if (phase === 'sab') {
+    if (dx) choice = clamp(choice + dx, 0, g.bits - 1);
+    if (dy) flip(choice);
+    if (did === 'action') submitSab();
+  }
+}
+
+// ---- Drawing ------------------------------------------------------------------
+function burst(x, y, color) { for (let i = 0; i < 14; i++) { const a = Math.random() * 6.3, v = 25 + Math.random() * 50; sparks.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 25, life: 0.5, color }); } }
+function frameBox(x, y, w, h, fill) { px(x, y, w, h, INK); px(x + 1, y + 1, w - 2, h - 2, fill); }
+const TAPE = [C.l, C.o, C.j, C.m, C.p, C.k];
+function crate(x, y, w, h, box, slot) {
+  const flat = g.kind === 'direct', tag = bin(box.tag, g.t), tw = tag.length * 6 + 3;
+  frameBox(x, y, w, h, C.d); px(x + 1, y + 1, w - 2, 1, C.e); px(x + 1, y + h - 2, w - 2, 1, C.c);
+  px(x + 1, y + 1, 2, h - 2, TAPE[box.block % TAPE.length]);
+  const lx = flat ? x + 5 : x + Math.max(4, Math.floor((w - tw) / 2)), ly = flat ? y + Math.floor((h - 9) / 2) : y + 2;
+  px(lx, ly, tw, 9, C.g); write(tag, lx + 2, ly + 1, INK);
+  // Its bytes. The one asked for lights up when it is delivered.
+  const bx = flat ? x + w - g.block * 9 - 3 : x + 4, by = flat ? y + Math.floor((h - 7) / 2) : y + 13, asked = cutDone && box.block === f.block && (mood === 'contenta' || phase === 'byte');
+  if (level.names) { px(x + w / 2 - 6, by - 1, 12, 9, INK); write(level.names[box.block] ?? '', x + w / 2 - 2, by, C.n); }
+  else for (let i = 0; i < g.block; i++) { px(bx + i * 8, by, 7, 7, INK); px(bx + 1 + i * 8, by + 1, 5, 5, asked && i === (mood === 'contenta' ? f.byte : choice) ? C.n : C.o); }
+  if (level.aids && slot !== undefined && policy === 'LFU') { px(x + w - 8, by - 1, 7, 9, INK); write(String(box.uses), x + w - 7, by, C.n); }
+}
+function dust(x, y, w, h, amount) {
+  const n = Math.floor(amount * w * h * 0.55);          // on the lower half, never over the tag
+  for (let i = 0; i < n; i++) { const at = (i * 7919 + i * i * 31) % ((w - 2) * (h - 2)); px(x + 1 + at % (w - 2), y + 1 + Math.floor(at / (w - 2)), 1, 1, i % 3 ? C.f : C.g); }
+}
+const outline = (r, color, grow = 1) => { const x = r.x - grow, y = r.y - grow, w = r.w + grow * 2, h = r.h + grow * 2; px(x, y, w, 1, color); px(x, y + h - 1, w, 1, color); px(x, y, 1, h, color); px(x + w - 1, y, 1, h, color); };
+
+function drawShelf() {
+  const s = shelfGrid(), blink = Math.floor(clock * 4) % 2, busy = phase === 'find' || phase === 'evict' || phase === 'oops' || phase === 'sab' || phase === 'byte';
+  frameBox(s.x - 4, s.y - 3, s.w + 6, s.h + 5, C.c); px(s.x - 3, s.y - 2, s.w + 4, 1, C.d); px(s.x - 2, s.y, s.w + 2, s.h, C.b);
+  for (let set = 0; set < g.sets; set++) {
+    const y = s.y + set * s.setH, name = g.kind === 'direct' ? `LÍN ${set}` : g.kind === 'full' ? 'UN SOLO CONJUNTO' : `CONJ ${set}`;
+    const chosen = (phase === 'evict' || phase === 'oops' || (phase === 'find' && (guided() || hintOn))) && set === f.set && cutDone;
+    if (chosen) px(s.x - 2, y, s.w + 2, s.setH, C.o);
+    write(name, s.x + 1, y + (s.head ? 2 : Math.floor((s.setH - 7) / 2)), chosen ? C.g : C.f);
+    px(s.x - 2, y + s.setH - 1, s.w + 2, 1, C.d);
+  }
+  cache.slots.forEach((box, i) => {
+    const r = slotRect(i), set = Math.floor(i / g.ways);
+    px(r.x, r.y, r.w, r.h, INK); px(r.x + 1, r.y + 1, r.w - 2, r.h - 2, C.h);
+    if (!box || slide?.i === i) return;
+    crate(r.x, r.y, r.w, r.h, box, i);
+    if (level.aids && policy === 'LRU') { const rank = waysOf(cache, set).filter(n => cache.slots[n]?.used > box.used).length; if (rank) dust(r.x, r.y + 11, r.w, 11, rank / (g.ways - 1)); }
+  });
+  if (level.aids && policy === 'FIFO') for (let set = 0; set < g.sets; set++) {
+    const free = freeSlot(cache, set), r = slotRect(free >= 0 ? free : victim(cache, set, 'FIFO')), y = r.y + r.h - 5;
+    for (let i = 0; i < 5; i++) px(r.x + r.w - 7 + i, y + i - 4, 1, 9 - i * 2 > 0 ? 9 - i * 2 : 1, i ? C.n : INK);
+  }
+  if (policy === 'Random') cache.slots.forEach((_, i) => { const r = slotRect(i); px(r.x + r.w - 8, r.y + 12, 7, 9, INK); write(String(i + 1), r.x + r.w - 7, r.y + 13, C.n); });
+  if (level.type === 'sab' && task().mark !== undefined) { const i = find(cache, task().mark); if (i >= 0 && !slide) outline(slotRect(i), blink ? C.l : C.n, 1 + blink); }
+  if (busy && reveal >= 0) outline(slotRect(reveal), blink ? C.k : C.g, 1 + blink);
+  if (!touch && (phase === 'find' || phase === 'evict')) outline(slotRect(cursor), C.n);
+  if (level.names) {                                        // no dust here: only what was asked, in order
+    const all = [...past, ...(phase === 'find' || phase === 'evict' || phase === 'oops' ? past.at(-1) === f.block && phase === 'wait' ? [] : [f.block] : [])];
+    write('PEDIDOS:', s.x, s.y - 26, C.f); all.forEach((n, i) => { const x = s.x + 52 + i * 13; frameBox(x - 3, s.y - 28, 11, 11, i === past.length ? C.n : C.g); write(level.names[n], x, s.y - 26, INK); });
+  }
+}
+function drawMoves(dt) {
+  const d = depot(), y = d.y + d.h - 27, park = d.x + d.w - 38, door = d.x + 2;
+  let fork = park;
+  if (slide) {
+    slide.t += dt;
+    const r = slotRect(slide.i), p = ease((slide.t - 0.35) / 0.45);
+    fork = park + (door - park) * ease(slide.t / 0.35) * (slide.t < 0.55 ? 1 : 1 - ease((slide.t - 0.55) / 0.4));
+    if (slide.t > 0.3) crate(Math.round(fork0(r, door, p)), Math.round(y - 4 + (r.y - y + 4) * p), r.w, r.h, cache.slots[slide.i], slide.i);
+    if (slide.t > 0.8) { slide = null; noise(0.08, 0.2, 900); }
+  }
+  if (leaving) {
+    leaving.t += dt;
+    const r = slotRect(leaving.i), p = ease(leaving.t / 0.4);
+    crate(Math.round(r.x + (d.x + d.w / 2 - r.x) * p), Math.round(r.y - Math.sin(p * 3.14) * 14 + (d.y + d.h / 2 - r.y) * p), r.w, r.h, leaving.box);
+    if (leaving.t > 0.4) leaving = null;
+  }
+  sprite('montacargas', fork, y, slide ? Math.floor(clock * 10) % 2 : 0);
+}
+const fork0 = (r, door, p) => door + (r.x - door) * p;
+
+function drawRequest() {
+  const b = bitsBox(), w = wide ? 186 : 155, h = wide ? 42 : 60, x = ox + 34, y = oy + 2;
+  sprite('clienta', ox + 1, oy + (wide ? 3 : 12), Math.floor(clock * (mood === 'molesta' ? 6 : 1.6)) % 2, { neutra: 0, contenta: 1, molesta: 2 }[mood]);
+  frameBox(x, y, w, h, C.b); px(x - 3, y + 14, 4, 5, INK); px(x - 2, y + 15, 4, 3, C.b);
+  const title = level.type === 'sab' ? 'VOS PEDÍS' : level.type === 'run' ? 'PIDE' : level.type === 'size' ? 'CAMPOS' : 'CORTÁ';
+  const label = level.type === 'size' ? '' : hex(addr) + (level.names ? ` = ${level.names[f.block]}` : '');
+  if (wide) { write(title, x + 5, y + 5, C.f); write(hex(addr), x + 5, y + 18, C.n); if (level.names) write(level.names[f.block], x + 5, y + 30, C.g); }
+  else { write(title, x + 5, y + 5, C.f); write(label || hex(addr), x + 5 + title.length * 6 + 6, y + 5, C.n); }
+  const word = bin(addr, g.bits), cutsNow = scissors ?? [], fieldOf = i => !scissors ? null : i >= cutsNow.at(-1) ? 'byte' : i < cutsNow[0] ? 'tag' : 'set';
+  [...word].forEach((bit, i) => {
+    const cx = b.x + i * b.cell, field = fieldOf(i), on = level.type === 'sab' && !touch && phase === 'sab' && i === choice;
+    px(cx, b.y, b.cell, b.h, INK); px(cx + 1, b.y + 1, b.cell - 1 - (i === g.bits - 1 ? 1 : 0), b.h - 2, field ? FIELD[field] : C.g);
+    write(bit, cx + Math.floor((b.cell - 5) / 2) + 1, b.y + Math.floor((b.h - 7) / 2), INK);
+    if (on) outline({ x: cx, y: b.y, w: b.cell, h: b.h }, C.g, 1);
+  });
+  if (phase === 'byte') outline({ x: b.x + scissors.at(-1) * b.cell, y: b.y, w: g.b * b.cell, h: b.h }, Math.floor(clock * 4) % 2 ? C.k : C.g, 2);
+  if (scissors) {
+    const edges = [0, ...scissors, g.bits], names = scissors.length > 1 ? ['TAG', g.kind === 'direct' ? 'LÍN' : 'CONJ', 'BYTE'] : ['TAG', 'BYTE'];
+    let from = b.x;
+    names.forEach((name, i) => { const lx = Math.max(from, b.x + (edges[i] + edges[i + 1]) / 2 * b.cell - name.length * 3); write(name, lx, b.y + b.h + 4, FIELD[name === 'TAG' ? 'tag' : name === 'BYTE' ? 'byte' : 'set']); from = lx + name.length * 6 + 2; });
+    scissors.forEach((c, i) => {
+      const cx = b.x + c * b.cell;
+      for (let j = -2; j < b.h + 2; j += 3) px(cx, b.y + j, 1, 2, C.l);
+      if (phase === 'cut') { const mine = i === choice; sprite('tijera', cx - 6, b.y - 15 - (mine ? Math.round(Math.sin(clock * 6)) : 0), mine ? 0 : 1); }
+    });
+  }
+}
+// Worlds without a shelf: a card with the data of the cache.
+function drawCard() {
+  const a = shelfBox(), solved = cutDone && level.type === 'cut' || phase === 'oops' || hintOn || guided(), size = level.type === 'size', lines = [];
+  frameBox(a.x + 4, a.y + 2, a.w - 8, a.h - 4, C.g); px(a.x + 5, a.y + 3, a.w - 10, 13, C.l); write(size ? 'CACHÉ MISTERIOSA' : 'FICHA DE LA CACHÉ', a.x + 11, a.y + 7, C.g);
+  lines.push([KIND[g.kind], INK]);
+  if (g.kind === 'sets') lines.push([`${g.ways} VÍAS`, INK]);
+  if (!size) lines.push([`CACHÉ: ${sizeOf(g)} BYTES`, INK], [`BLOQUE: ${g.block} BYTES`, INK]);
+  else lines.push([`TAG: ${g.t} BITS`, C.c], ...(g.s ? [[`${g.kind === 'direct' ? 'LÍNEA' : 'CONJUNTO'}: ${g.s} BITS`, C.o]] : [['LÍNEAS: ' + g.lines, C.o]]), [`BYTE: ${g.b} BITS`, C.l]);
+  if (solved && !size) lines.push([`${sizeOf(g)} / ${g.block} = ${g.lines} LÍNEAS`, C.i], ...(g.kind === 'sets' ? [[`${g.lines} / ${g.ways} = ${g.sets} CONJUNTOS`, C.i]] : []));
+  lines.forEach(([text, color], i) => write(text, a.x + 11, a.y + 22 + i * (wide ? 12 : 14), color));
+}
+
+function draw(dt) {
+  document.body.dataset.state = state === 'help' ? _helpFrom : state === 'lesson' ? lessonFrom : state;
+  if (state === 'lesson') drawLesson(dt);
+  if (state === 'paused' || state === 'lesson') dt = 0;
+  clock += dt;
+  shownNs += clamp(ns - shownNs, 0, dt * 260);
+  if (Math.abs(ns - shownNs) < 1) shownNs = ns;
+  showClock();
+  ctx.setTransform(1, 0, 0, 1, Math.round((Math.random() - 0.5) * shake * 12), Math.round((Math.random() - 0.5) * shake * 12));
+  const d = depot(), floor = oy + (wide ? 146 : 246) - 7;
+  for (let y = 0; y < H; y += 32) for (let x = 0; x < W; x += 48) sprite('pared', x, y);
+  px(0, floor, W, H - floor, C.c); px(0, floor, W, 1, C.e); for (let x = 0; x < W; x += 24) px(x, floor + 1, 1, H - floor, C.b);
+  frameBox(d.x - 2, d.y - 2, d.w + 4, d.h + 4, C.c); sprite(wide ? 'deposito-alto' : 'deposito-bajo', d.x, d.y);
+  frameBox(d.x + 8, d.y + 1, 27, 11, C.l); write('RAM', d.x + 13, d.y + 3, C.g);
+  if (level.g) drawShelf(); else drawCard();
+  drawRequest();
+  drawMoves(dt);
+  if (policy === 'Random' && run() && phase !== 'wait' && phase !== 'find' && phase !== 'cut') {
+    const x = d.x + d.w - 26, y = d.y + 4; frameBox(x, y, 18, 18, C.g); write(String(list[turn].die + 1), x + 7, y + 6, C.l);
+  }
+  for (const s of sparks) { s.life -= dt; s.vy += 140 * dt; s.x += s.vx * dt; s.y += s.vy * dt; px(s.x, s.y, 2, 2, s.color); }
+  sparks = sparks.filter(s => s.life > 0);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+}
+// With #seed=1 the round can be read from outside, for tests and recordings.
+if (FIXED_SEED) globalThis.hom = { get now() { return { state, phase, turn, errors, lock, ns, addr, f, g, cache, policy, scissors, at, wide, choices, want: phase === 'cut' ? cuts(g) : phase === 'find' ? find(cache, addr) : phase === 'evict' ? victimNow() : null, item: level.items?.[turn] }; }, slotRect, bitsBox, scale: () => scale, sabotage, choose, teach, PAGES, TUTORIAL, INTRO };
+
+
+// =============================================================================
+// THE FRAME, PART TWO: screens, rounds and the loop. Keep it.
+// =============================================================================
+
+function show(next) {
+  state = next;
+  for (const id of ['title', 'paused', 'over', 'help', 'lesson']) $(id).classList.toggle('show', id === next || (id === 'over' && next === 'won'));
+}
+
+function startRound() {
+  const next = LEVELS[Math.min(at + (onStart === 'next'), LEVELS.length - 1)];
+  const due = TEACH && [TUTORIAL, INTRO[next.w]].find(pages => pages?.some(id => !seen.has(id)));
+  if (due) return teach(due, startRound);
+  reset();
+  _stepPressed.clear();               // the key that started the round is not its first move
+  _stepClicks.clear();
+  show('playing');
+  sound(440, 0.12, 'square', 880);
+}
+
+function endRound(won, { title, detail } = {}) {
+  if (state !== 'playing') return;
+  // A first round that scored nothing sets no best worth cheering.
+  const isBest = BEST_IS === 'lower' ? won && (best === null || score < best) : score > (best ?? 0);
+  if (isBest) { best = score; saved.set('best', best); }
+  $('over-title').textContent = title ?? (won ? 'YOU WIN' : 'GAME OVER');
+  $('over-detail').textContent = detail ?? `Score ${formatScore(score)}`;
+  $('over-best').textContent = isBest ? '¡Nuevo récord!' : '';
+  show(won ? 'won' : 'over');
+}
+
+$('more').hidden = location.protocol === 'file:';   // the other games are next door only on the web
+for (const line of document.querySelectorAll('.leave')) line.hidden = history.length <= 1 || launchParam('palette') === null;   // on the web there is no Game Vibes to go back to
+
+// The loop: keys → fixed-step simulation → draw → render. Game rules never run in draw.
+const STEP = 1 / 120;
+let _last = performance.now();
+let _accumulator = 0;
+
+function frame() {
+  const now = performance.now(), dt = Math.min((now - _last) / 1000, 0.1);
+  _last = now;       // a hidden window must not leap ahead
+
+  if (wasPressed('mute')) { _muted = !_muted; saved.set('muted', _muted); }
+  if (state === 'lesson') lessonInput();
+  else if (state === 'help') {
+    if (wasPressed('pause') || wasPressed('help') || wasPressed('action')) show(_helpFrom);
+  } else if (wasPressed('help') && state !== 'playing') {
+    _helpFrom = state;
+    show('help');
+  } else if ((state === 'title' || state === 'over' || state === 'won') && wasPressed('pause') && history.length > 1) {
+    history.back();                                      // back to Game Vibes, which opened the game
+  } else if (state === 'title' || state === 'over' || state === 'won') {
+    const kept = typeof screenInput === 'function' && [..._pressed].some(key => screenInput(key));
+    if (!kept && (wasPressed('action') || wasClicked(0))) startRound();
+  } else if (state === 'paused') {
+    if (_pressed.has('l')) toTitle();
+    else if (_pressed.has('c')) reviewLevel();
+    else if (wasPressed('pause')) show('playing');
+    else if (wasPressed('leave') && history.length > 1) history.back();   // back to Game Vibes, mid-round
+  } else if (wasPressed('pause')) {
+    show('paused');
+  } else {
+    _accumulator += dt;
+    for (let steps = 0; _accumulator >= STEP && steps < 12 && state === 'playing'; steps++) {
+      _inStep = true;
+      update(STEP);
+      _inStep = false;
+      _stepPressed.clear();
+      _stepClicks.clear();
+      _accumulator -= STEP;
+    }
+  }
+  if (state !== 'playing') { _accumulator = 0; _stepPressed.clear(); _stepClicks.clear(); }
+  _pressed.clear();
+  _clicks.clear();
+
+  if (typeof draw === 'function') draw(dt, _accumulator / STEP);
+  shake = Math.max(0, shake - dt);
+  requestAnimationFrame(frame);
+}
+
+build();
+if (typeof resized === 'function') resized();
+choose(at);
+reset();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
