@@ -7,6 +7,8 @@ const JUEGOS = {
   ret: { dur: 8, antes: 1, nivel: 0, teclas: [[.8, 'ArrowDown'], [1.7, 'Enter'], [3.6, 'ArrowRight'], [4.5, 'ArrowUp'], [5.5, 'Enter']] },
   // El juego dice cuál es la jugada correcta (hom.now.want) y acá se hace.
   'hit-o-miss': { dur: 11, antes: 13, nivel: 8, cada: .55, jugar: true },
+  // Tres dispositivos piden a la vez y el 8259 los ordena: hace la jugada que da inta.good().
+  inta: { dur: 10, antes: 2, nivel: 13, cada: .6, actuar: true },
 };
 const c = JUEGOS[juego];
 const reloj = `(() => { let now = 0, q = []; performance.now = () => now; window.requestAnimationFrame = f => q.push(f);
@@ -33,6 +35,8 @@ const guion = `async page => {
         else if (a.x) await page.mouse.click(a.x, a.y); else await page.keyboard.press('x');
         log.push(t.toFixed(1) + ' ' + a.phase + ' ' + a.want); }
     }
+    if (c.actuar && ++libre > c.cada * ${FPS}) { libre = 0;
+      log.push(await page.evaluate(() => { const g = inta.now, a = g.question ? 'answer ' + g.question.options.findIndex(o => o.ok) : inta.good().find(x => x !== 'run') ?? 'run'; inta.act(a); return a + ' ' + g.state + ' vidas ' + inta.now.lives; })); }
     await paso();
     if (n >= 0) await page.screenshot({ path: '${dir}/' + String(n).padStart(4, '0') + '.jpg', type: 'jpeg', quality: 92 });
   }

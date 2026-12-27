@@ -14,6 +14,10 @@ const MAQUINAS = {
     for (const i of [0, 1, 2]) l.rect(x + 9, 5 + i * 5, 18, 4, 'opo'[i]).rect(x + 9, 5 + i * 5, 18, 1, 'g').rect(x + 112, 5 + i * 5, 18, 4, 'pop'[i]).rect(x + 112, 5 + i * 5, 18, 1, 'g') } },
   'hit-o-miss': { main: 'l', luz: 'm', sombra: 'b', cartel: 'g', marca(l, x) {
     l.texto('¿HIT', x + 35, 8, 'i').texto('O', x + 65, 8, 'a').texto('MISS?', x + 76, 8, 'l'); caja(l, x + 8, 7, 14, 14); caja(l, x + 118, 7, 14, 14); caja(l, x + 21, 12, 10, 9); caja(l, x + 109, 12, 10, 9) } },
+  inta: { main: 'i', luz: 'j', sombra: 'h', cartel: 'a', marca(l, x) {
+    grande(l, 'INTA', x + 47, 1, 'n', 2, 'd') // a los lados, la señal que sube y el chip que avisa
+    for (const [a, s] of [[42, -1], [97, 1]]) l.linea(x + a, 18, x + a + s * 5, 18, 'j', 2).linea(x + a + s * 5, 18, x + a + s * 5, 10, 'j', 2).linea(x + a + s * 5, 10, x + a + s * 11, 10, 'j', 2)
+    for (const c of [10, 114]) { for (const i of [0, 1, 2]) l.rect(x + c + 2 + i * 5, 5, 2, 18, 'g'); l.rect(x + c, 7, 16, 14, 'm').rect(x + c, 7, 16, 1, 'n').rect(x + c + 7, 10, 2, 5, 'a').rect(x + c + 7, 17, 2, 2, 'a') } } },
 }
 for (const [nombre, m] of Object.entries(MAQUINAS)) {
   guardar(`${nombre}-arriba`, nuevo(280, 142, l => { for (const f of [0, 1]) { const x = f * 140
